@@ -12,6 +12,25 @@
 <body>
   <canvas id="backdrop" aria-hidden="true"></canvas>
 
+  <!-- opening the shared link: one box, a name, and you are on the board -->
+  <div class="gate join" id="join" hidden>
+    <div class="gate-card join-card">
+      <span class="join-live"><span class="dot"></span>Live leaderboard</span>
+      <h2>What's your name?</h2>
+      <p class="gate-sub" id="join-note"></p>
+      <form id="join-form" autocomplete="off">
+        <input id="join-name" name="name" type="text" maxlength="14" required
+               spellcheck="false" placeholder="2-14 letters or numbers" aria-label="Player name">
+        <p class="gate-error" id="join-error" role="alert"></p>
+        <button type="submit" id="join-go" class="primary join-go">Join the board &amp; play</button>
+      </form>
+      <div class="join-alt">
+        <button type="button" id="join-signin" class="gate-guest">I have a passcode - sign in</button>
+        <button type="button" id="join-guest" class="gate-guest">Play as guest (no scores)</button>
+      </div>
+    </div>
+  </div>
+
   <!-- the sign-in gate; hidden the moment somebody is in -->
   <div class="gate" id="gate" hidden>
     <div class="gate-card">

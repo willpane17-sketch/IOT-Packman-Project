@@ -178,6 +178,86 @@
     if (global.LiveBoard) LiveBoard.repaint();
   }
 
+  /* ---- quick join ------------------------------------------------------- */
+  /* Opening the shared link asks for a name and nothing else. Behind the
+     scenes it makes a normal account whose passcode is a random key kept in
+     this browser, so the player is on the board the moment they type a name
+     and is still them next time they open the link on this device. */
+
+  const QUICK = 'tt-burger-quick';          // { name: key } made on this device
+  const SKIP = 'tt-burger-join-skip';
+
+  function quickKeys() {
+    try { return JSON.parse(localStorage.getItem(QUICK) || '{}') || {}; } catch (e) { return {}; }
+  }
+  function saveKey(name, key) {
+    const all = quickKeys();
+    all[name] = key;
+    try { localStorage.setItem(QUICK, JSON.stringify(all)); } catch (e) { /* no store */ }
+  }
+  function newKey() {
+    const b = new Uint8Array(16);
+    crypto.getRandomValues(b);
+    return Array.from(b, function (x) { return x.toString(16).padStart(2, '0'); }).join('');
+  }
+
+  function joinFail(msg) { if (el.joinError) el.joinError.textContent = msg || ''; }
+
+  function showJoin(note) {
+    if (!el.join) return;
+    el.join.hidden = false;
+    joinFail('');
+    if (el.joinNote) el.joinNote.textContent = note || '';
+    setTimeout(function () { if (el.joinName) el.joinName.focus(); }, 50);
+  }
+
+  function hideJoin() { if (el.join) el.join.hidden = true; }
+
+  function quickJoin(name) {
+    name = String(name || '').trim();
+    const mine = quickKeys()[name];
+    // made on this device before? then it is a sign-in, not a new account
+    const attempt = mine
+      ? Accounts.signIn(name, mine).then(function (r) {
+        return r.ok ? r : Accounts.signUp(name, mine);   // the board was reset
+      })
+      : (function () {
+        const key = newKey();
+        return Accounts.signUp(name, key).then(function (r) {
+          if (r.ok) saveKey(name, key);
+          return r;
+        });
+      })();
+    return attempt.then(function (r) {
+      if (r && !r.ok && /TAKEN/.test(r.error || '')) {
+        r.error = 'THAT NAME IS TAKEN - TRY ANOTHER';
+      }
+      return r;
+    });
+  }
+
+  /**
+   * The free server forgets everyone when it restarts. A player who joined
+   * with a name is quietly put back; anyone else is asked to join again.
+   */
+  function checkSession() {
+    const me = Accounts.current();
+    if (!me) return Promise.resolve(false);
+    const key = quickKeys()[me.name];
+    if (key) {
+      return quickJoin(me.name).then(function (r) {
+        if (r.ok) return true;
+        Accounts.signOut();
+        return false;
+      });
+    }
+    return Accounts.table().then(function (rows) {
+      if (rows.some(function (r) { return r.name === me.name; })) return true;
+      Accounts.signOut();
+      return false;
+    }).catch(function () { return true; });
+  }
+
   const Leaderboard = {
     /** Wire up the overlay. `ready` runs once the player is through it. */
     init: function (ready) {
@@ -194,6 +274,14 @@
         scopeLabel: document.getElementById('gate-board-scope'),
         where: document.getElementById('gate-where'),
         who: document.getElementById('who'),
+        join: document.getElementById('join'),
+        joinForm: document.getElementById('join-form'),
+        joinName: document.getElementById('join-name'),
+        joinError: document.getElementById('join-error'),
+        joinNote: document.getElementById('join-note'),
+        joinGo: document.getElementById('join-go'),
+        joinSignIn: document.getElementById('join-signin'),
+        joinGuest: document.getElementById('join-guest'),
         boardBtn: document.getElementById('board-btn')
       };
       onReady = ready || null;
@@ -232,11 +320,45 @@
         });
       }
       document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && el.join && !el.join.hidden) {
+          e.preventDefault();
+          if (el.joinGuest) el.joinGuest.click();
+          return;
+        }
         if (e.key === 'Escape' && Leaderboard.isOpen()) {
           e.preventDefault();
           Leaderboard.close();
         }
       });
+
+      if (el.joinForm) {
+        el.joinForm.addEventListener('submit', function (e) {
+          e.preventDefault();
+          if (busy) return;
+          busy = true;
+          el.joinGo.disabled = true;
+          joinFail('');
+          quickJoin(el.joinName.value).then(function (r) {
+            busy = false;
+            el.joinGo.disabled = false;
+            if (r && r.ok) { hideJoin(); finish(); return; }
+            joinFail((r && r.error) || 'THAT DID NOT WORK');
+          }).catch(function () {
+            busy = false;
+            el.joinGo.disabled = false;
+            joinFail('CANNOT REACH THE SERVER - TRY AGAIN');
+          });
+        });
+      }
+      if (el.joinSignIn) {
+        el.joinSignIn.addEventListener('click', function () { hideJoin(); Leaderboard.open(); });
+      }
+      if (el.joinGuest) {
+        el.joinGuest.addEventListener('click', function () {
+          try { sessionStorage.setItem(SKIP, '1'); } catch (e) { /* */ }
+          hideJoin();
+        });
+      }
 
       // The game is never held behind this. A first-time player lands on the
       // menu and can press Play; signing in is a button, not a gate, so the
@@ -248,8 +370,23 @@
         // the server was found; now it is known, pick the session back up
         if (Accounts.isRemote() && !Accounts.current()) Accounts.restore();
         if (el.where) el.where.textContent = backendLabel;
-        updateWho();
-        if (global.LiveBoard) LiveBoard.connect(backendBase);
+        if (!Accounts.isRemote()) {
+          updateWho();
+          if (global.LiveBoard) LiveBoard.connect(null);
+          return;
+        }
+        // on the shared link: make sure this player is really on the board,
+        // and ask anyone who is not for a name straight away
+        const had = !!Accounts.current();
+        return checkSession().then(function (ok) {
+          updateWho();
+          if (global.LiveBoard) LiveBoard.connect(backendBase);
+          let skipped = false;
+          try { skipped = sessionStorage.getItem(SKIP) === '1'; } catch (e) { /* */ }
+          if (!ok && (had || !skipped)) {
+            showJoin(had ? 'The board was reset - join again to get back on it' : '');
+          }
+        });
       });
     },
 
@@ -272,7 +409,9 @@
       updateWho();
     },
 
-    isOpen: function () { return !!(el.gate && !el.gate.hidden); },
+    isOpen: function () {
+      return !!((el.gate && !el.gate.hidden) || (el.join && !el.join.hidden));
+    },
 
     setScope: setScope,
     refresh: refresh,

@@ -1143,3 +1143,27 @@ body { gap: 14px; }
   vertical-align: 1px;
 }
 .live-feed .tag.join { background: #9fe07a; color: #10240a; }
+
+/* ---- quick join card ---------------------------------------------------- */
+.join-card { width: min(400px, 100%); text-align: center; }
+.join-card h2 { margin: 14px 0 4px; }
+.join-card .gate-sub:empty { display: none; }
+.join-card .gate-sub { color: #ffd447; margin: 8px 0 0; }
+.join-card input { margin-top: 16px; text-align: center; font-size: 12px; padding: 14px 10px; }
+.join-card .join-go { width: 100%; margin-top: 6px; padding: 14px 8px; font-size: 10px; }
+.join-alt { display: flex; flex-direction: column; gap: 0; margin-top: 8px; }
+.join-alt .gate-guest { margin-top: 4px; }
+.join-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px 4px;
+  font-size: 7px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: #ff7b72;
+  border: 1px solid rgba(255, 90, 80, 0.45);
+  background: rgba(255, 70, 60, 0.1);
+  border-radius: 999px;
+}
+.join-live .dot { width: 7px; height: 7px; border-radius: 50%; background: #ff4d42; animation: live-beat 1.6s ease-out infinite; }
