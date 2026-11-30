@@ -56,7 +56,106 @@ function save() {
     } catch (e) {
       console.error('Could not save:', e.message);
     }
+    cloudSave();
   }, 250);
+}
+
+/* ---- cloud copy -------------------------------------------------------- */
+/* Free hosts (Render's free plan) wipe the disk on every restart, which
+   would wipe every account with it. Given a GitHub token in GIST_TOKEN, the
+   board is also kept in a secret gist on that account: read back when the
+   server starts, written a few seconds after anything changes. Without a
+   token nothing here runs and it works exactly as before. */
+
+const GIST_TOKEN = process.env.GIST_TOKEN || '';
+const GIST_API = process.env.GIST_API || 'https://api.github.com';
+const GIST_DESC = 'Burger Munch leaderboard (saved by server.js)';
+const GIST_FILE = 'burger-munch-leaderboard.json';
+let gistId = process.env.GIST_ID || null;
+let cloudTimer = null;
+let cloudBusy = false;
+let cloudAgain = false;
+
+function gh(method, url, body) {
+  return fetch(GIST_API + url, {
+    method: method,
+    headers: {
+      'Authorization': 'Bearer ' + GIST_TOKEN,
+      'Accept': 'application/vnd.github+json',
+      'User-Agent': 'burger-munch-server',
+      'Content-Type': 'application/json'
+    },
+    body: body ? JSON.stringify(body) : undefined
+  }).then(function (r) {
+    if (!r.ok) throw new Error('GitHub said ' + r.status);
+    return r.json();
+  });
+}
+
+/** Find the board's gist on the token's account, if it has one yet. */
+async function findGist() {
+  if (gistId) return gistId;
+  for (let page = 1; page <= 10; page++) {
+    const list = await gh('GET', '/gists?per_page=100&page=' + page);
+    const hit = list.find(function (g) { return g.files && g.files[GIST_FILE]; });
+    if (hit) { gistId = hit.id; return gistId; }
+    if (list.length < 100) break;
+  }
+  return null;
+}
+
+async function cloudLoad() {
+  if (!GIST_TOKEN) {
+    console.log('No GIST_TOKEN set: accounts are kept on this disk only.');
+    return;
+  }
+  try {
+    const id = await findGist();
+    if (!id) { console.log('No saved board on GitHub yet - one will be made.'); return; }
+    const g = await gh('GET', '/gists/' + id);
+    const f = g.files[GIST_FILE];
+    let text = f && f.content;
+    if (f && f.truncated && f.raw_url) text = await (await fetch(f.raw_url)).text();
+    const saved = JSON.parse(text || '{}');
+    if (saved && saved.players) {
+      // keep anyone already on this disk too, preferring their better scores
+      Object.keys(data.players).forEach(function (name) {
+        if (!saved.players[name]) saved.players[name] = data.players[name];
+      });
+      data = saved;
+      console.log('Loaded ' + Object.keys(data.players).length + ' players from GitHub.');
+    }
+  } catch (e) {
+    console.error('Could not load the board from GitHub:', e.message);
+  }
+}
+
+function cloudSave() {
+  if (!GIST_TOKEN) return;
+  clearTimeout(cloudTimer);
+  cloudTimer = setTimeout(cloudWrite, 3000);     // batch bursts of changes
+}
+
+async function cloudWrite() {
+  if (cloudBusy) { cloudAgain = true; return; }
+  cloudBusy = true;
+  try {
+    const files = {};
+    files[GIST_FILE] = { content: JSON.stringify(data) };
+    const id = await findGist();
+    if (id) {
+      await gh('PATCH', '/gists/' + id, { files: files });
+    } else {
+      const g = await gh('POST', '/gists', { description: GIST_DESC, public: false, files: files });
+      gistId = g.id;
+      console.log('Made a secret gist to keep the board in: ' + gistId);
+    }
+  } catch (e) {
+    console.error('Could not save the board to GitHub:', e.message);
+    cloudTimer = setTimeout(cloudWrite, 30000);  // try again later
+  }
+  cloudBusy = false;
+  if (cloudAgain) { cloudAgain = false; cloudSave(); }
 }
 
 /* ---- passcodes -------------------------------------------------------- */
@@ -199,19 +298,30 @@ setInterval(function () {
 
 /* ---- the API ---------------------------------------------------------- */
 
+/** The best score anyone has ever set, on any map and mode. */
+function record() {
+  const top = rows()[0];
+  if (!top || !top.score) return null;
+  const parts = String(top.where || '|').split('|');
+  return { name: top.name, score: top.score, map: parts[0], mode: parts[1] };
+}
+
 function rows(map, mode) {
   return Object.keys(data.players).map(function (name) {
     const p = data.players[name];
     const best = p.best || {};
     let score = 0;
+    let where = null;
     if (map && mode) {
       score = best[map + '|' + mode] || 0;
     } else {
-      Object.keys(best).forEach(function (k) { if (best[k] > score) score = best[k]; });
+      Object.keys(best).forEach(function (k) {
+        if (best[k] > score) { score = best[k]; where = k; }
+      });
     }
-    return { name: name, score: score, wins: p.wins || 0, played: p.played || 0 };
+    return { name: name, score: score, where: where, wins: p.wins || 0, played: p.played || 0 };
   }).sort(function (a, b) { return b.score - a.score || a.name.localeCompare(b.name); })
-    .slice(0, 50);
+    .slice(0, 500);
 }
 
 const server = http.createServer(function (req, res) {
@@ -235,7 +345,8 @@ const server = http.createServer(function (req, res) {
 
   if (url === '/api/leaderboard' && req.method === 'GET') {
     const q = new URL(req.url, 'http://x').searchParams;
-    send(res, 200, { ok: true, rows: rows(q.get('map'), q.get('mode')) });
+    send(res, 200, { ok: true, rows: rows(q.get('map'), q.get('mode')), record: record(),
+      players: Object.keys(data.players).length });
     return;
   }
 
@@ -318,7 +429,7 @@ const server = http.createServer(function (req, res) {
   serveFile(req, res);
 });
 
-server.listen(PORT, function () {
+cloudLoad().then(function () { server.listen(PORT, function () {
   console.log('Burger Munch leaderboard running.');
   console.log('  On this machine:  http://localhost:' + PORT);
   const nets = require('os').networkInterfaces();
@@ -330,4 +441,13 @@ server.listen(PORT, function () {
     });
   });
   console.log('\nScores are saved to ' + STORE);
+});
+});
+
+// Render stops the server on every redeploy; get the last changes to GitHub first
+process.on('SIGTERM', function () {
+  if (!GIST_TOKEN || !cloudTimer) process.exit(0);
+  clearTimeout(cloudTimer);
+  cloudWrite().finally(function () { process.exit(0); });
+  setTimeout(function () { process.exit(0); }, 8000).unref();
 });

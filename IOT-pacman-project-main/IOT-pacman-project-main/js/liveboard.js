@@ -13,13 +13,15 @@
 (function (global) {
   'use strict';
 
-  const SHOWN = 10;
+  const SHOWN = 500;               // everyone; the list scrolls
   const FALLBACK_POLL = 15000;     // in case the live stream is blocked
   const FEED_SHOWN = 4;
 
   let el = {};
   let scope = { map: null, mode: null, mapName: '', modeName: '' };
   let rows = [];
+  let best = null;                 // the all-time record, any map and mode
+  let total = 0;
   let run = { score: 0, active: false };
   let stream = null;
   let live = false;
@@ -83,6 +85,14 @@
 
   function refresh() {
     if (!global.Accounts || !scope.map) return Promise.resolve();
+    // best-anywhere for each player gives the all-time record and head count
+    Accounts.table().then(function (all) {
+      all = all || [];
+      total = all.length;
+      const top = all[0];
+      best = top && top.score ? top : null;
+      paintRecord();
+    }).catch(function () { /* offline */ });
     return Accounts.table(scope.map, scope.mode).then(function (r) {
       // everyone who has an account is on the board; players with no run
       // here yet sit underneath the ranked ones until they post a score
@@ -157,7 +167,7 @@
         const r = it.row;
         const rank = it.rank + shift;
         const cls = ['live-row'];
-        if (it.rank <= 3) cls.push('top' + it.rank);
+        if (it.rank <= 3 && r.score) cls.push('top' + it.rank);
         if (mine && r.name === mine) cls.push('is-me');
         if (flashName && r.name === flashName) cls.push('flash');
         if (rank > SHOWN) cls.push('pushed');
@@ -216,6 +226,19 @@
         '<span class="you-big"><b>#' + (idx + 1) + '</b> &nbsp;' + nice(rows[idx].score) + '</span>';
     }
     el.you.className = 'live-you';
+  }
+
+  function paintRecord() {
+    if (el.count) el.count.textContent = total ? total + (total === 1 ? ' player' : ' players') : '';
+    if (!el.record) return;
+    if (!best) { el.record.hidden = true; return; }
+    el.record.hidden = false;
+    const where = String(best.where || '').split('|');
+    el.record.innerHTML = '<span class="rec-label">All-time best</span>' +
+      '<span class="rec-main"><span class="rec-nm">' + esc(best.name) + '</span>' +
+      '<span class="rec-sc">' + nice(best.score) + '</span></span>' +
+      (where[0] ? '<span class="rec-where">' + esc(mapLabel(where[0])) + ' &middot; ' +
+        esc(modeLabel(where[1])) + '</span>' : '');
   }
 
   function paintFeed() {
@@ -342,7 +365,9 @@
         feedWrap: document.getElementById('live-feed-wrap'),
         online: document.getElementById('live-online'),
         toast: document.getElementById('live-toast'),
-        full: document.getElementById('live-full')
+        full: document.getElementById('live-full'),
+        record: document.getElementById('live-record'),
+        count: document.getElementById('live-count')
       };
       if (el.you) {
         el.you.addEventListener('click', function (e) {

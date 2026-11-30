@@ -13,7 +13,7 @@
   'use strict';
 
   const POLL = 8000;               // how often a shared board refreshes
-  const SHOWN = 10;
+  const SHOWN = 500;              // everyone who has an account
 
   let el = {};
   let busy = false;
