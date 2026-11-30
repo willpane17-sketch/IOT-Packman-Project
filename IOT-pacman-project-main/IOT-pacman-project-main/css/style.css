@@ -1193,3 +1193,64 @@ body { gap: 14px; }
 .live-count { margin: -4px 0 8px; font-size: 6px; color: #7f8f8a; text-transform: uppercase; letter-spacing: 1px; text-align: right; }
 .live-count:empty { display: none; }
 .gate-board ol { max-height: 260px; overflow-y: auto; }
+
+/* ---- runs in progress ---------------------------------------------------- */
+.live-runs-wrap { margin-top: 12px; flex: 0 0 auto; }
+.live-runs-wrap[hidden] { display: none; }
+.live-runs-wrap h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 7px;
+  font-size: 7px;
+  font-weight: normal;
+  color: #ff8a80;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+.live-runs-wrap h3 span:last-child { color: #8a9a95; }
+.rc-pulse { width: 7px; height: 7px; border-radius: 50%; background: #ff4d42; animation: live-beat 1.6s ease-out infinite; }
+.live-runs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 148px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+.run-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px 7px;
+  background: rgba(255, 77, 66, 0.08);
+  border: 1px solid rgba(255, 77, 66, 0.35);
+  border-radius: 7px;
+  animation: row-in 300ms ease-out;
+}
+.run-card.is-me { background: rgba(126, 240, 255, 0.08); border-color: rgba(126, 240, 255, 0.4); }
+.rc-top { display: flex; align-items: center; gap: 7px; }
+.rc-dot { width: 6px; height: 6px; border-radius: 50%; background: #ff4d42; flex: 0 0 auto; animation: live-beat 1.6s ease-out infinite; }
+.run-card.is-me .rc-dot { background: #7ef0ff; animation: none; }
+.rc-nm { flex: 1; font-size: 9px; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-sc { font-size: 10px; color: var(--gold); font-variant-numeric: tabular-nums; }
+.rc-meta { display: flex; align-items: center; gap: 4px; font-size: 6px; color: #9aa7a2; text-transform: uppercase; letter-spacing: 0.5px; }
+.rc-lives { margin-left: auto; color: #ff6b6b; font-size: 8px; letter-spacing: 1px; }
+.live-row .nm .tag-live {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 2px 3px 1px;
+  font-style: normal;
+  font-size: 5px;
+  color: #fff;
+  background: #ff4d42;
+  border-radius: 3px;
+  vertical-align: 2px;
+  text-transform: uppercase;
+}
+@media (max-height: 760px) { .live-runs { max-height: 96px; } }
+@media (prefers-reduced-motion: reduce) { .rc-pulse, .rc-dot { animation: none; } }

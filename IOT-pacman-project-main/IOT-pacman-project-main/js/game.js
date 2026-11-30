@@ -3388,7 +3388,9 @@
     // the live board follows the run: shown while playing, gone between runs
     if (window.LiveBoard) {
       LiveBoard.setRun(game.score, game.state !== STATE.TITLE &&
-        game.state !== STATE.GAME_OVER && game.state !== STATE.WIN);
+        game.state !== STATE.GAME_OVER && game.state !== STATE.WIN,
+        { map: game.mapKey, mode: game.difficulty, level: game.level,
+          levels: diff().levels, lives: game.lives });
     }
     const open = modeSelectable();
     if (hud.modeBtn) {

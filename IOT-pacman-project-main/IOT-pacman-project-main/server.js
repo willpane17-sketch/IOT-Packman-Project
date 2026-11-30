@@ -272,6 +272,25 @@ function onlineNames() {
 
 function presence() { broadcast('online', { online: clients.size, players: onlineNames() }); }
 
+/* Runs in progress: each game reports its score every second or so while
+   a run is on, and everyone watching sees it tick. A run that stops
+   reporting (tab closed, phone locked) drops off after a few seconds. */
+const runs = new Map();                    // name -> { name, score, map, mode, level, levels, lives, at }
+const RUN_STALE = 12000;
+
+function runList() {
+  return Array.from(runs.values()).sort(function (a, b) { return b.score - a.score; });
+}
+
+function endRun(name) {
+  if (runs.delete(name)) broadcast('run', { name: name, ended: true });
+}
+
+setInterval(function () {
+  const now = Date.now();
+  runs.forEach(function (r, name) { if (now - r.at > RUN_STALE) endRun(name); });
+}, 4000).unref();
+
 function openStream(req, res) {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -284,9 +303,14 @@ function openStream(req, res) {
   const who = new URL(req.url, 'http://x').searchParams.get('name');
   const name = who && data.players[who] ? who : null;
   clients.set(res, name);
-  push(res, 'hello', { online: clients.size, players: onlineNames(), recent: recent });
+  push(res, 'hello', { online: clients.size, players: onlineNames(), recent: recent, runs: runList() });
   presence();
-  req.on('close', function () { clients.delete(res); presence(); });
+  req.on('close', function () {
+    clients.delete(res);
+    // their last open tab went away mid-run: take the run off the board
+    if (name && onlineNames().indexOf(name) === -1) endRun(name);
+    presence();
+  });
 }
 
 // a comment line every 20s keeps idle connections open through proxies
@@ -393,6 +417,30 @@ const server = http.createServer(function (req, res) {
     return;
   }
 
+  if (url === '/api/run' && req.method === 'POST') {
+    readBody(req).then(function (b) {
+      const name = String(b.name || '').trim();
+      if (!data.players[name]) return send(res, 200, { ok: false, error: 'NO SUCH PLAYER' });
+      if (b.ended) { endRun(name); return send(res, 200, { ok: true }); }
+      const num = function (v, max) { v = Math.round(Number(v)); return Number.isFinite(v) && v >= 0 ? Math.min(v, max) : 0; };
+      const r = {
+        name: name,
+        score: num(b.score, 100000000),
+        map: String(b.map || '?').slice(0, 24),
+        mode: String(b.mode || '?').slice(0, 24),
+        level: num(b.level, 999),
+        levels: num(b.levels, 999),
+        lives: num(b.lives, 99),
+        started: (runs.get(name) || {}).started || Date.now(),
+        at: Date.now()
+      };
+      runs.set(name, r);
+      broadcast('run', r);
+      send(res, 200, { ok: true });
+    }).catch(function () { send(res, 400, { ok: false, error: 'BAD REQUEST' }); });
+    return;
+  }
+
   if (url === '/api/score' && req.method === 'POST') {
     readBody(req).then(function (b) {
       const name = String(b.name || '').trim();
@@ -419,6 +467,7 @@ const server = http.createServer(function (req, res) {
         pb: pb, rank: rank || null, at: p.last };
       recent.unshift(run);
       if (recent.length > RECENT_MAX) recent.length = RECENT_MAX;
+      endRun(name);
       broadcast('score', run);
       send(res, 200, { ok: true, pb: pb, rank: rank || null });
     }).catch(function () { send(res, 400, { ok: false, error: 'BAD REQUEST' }); });

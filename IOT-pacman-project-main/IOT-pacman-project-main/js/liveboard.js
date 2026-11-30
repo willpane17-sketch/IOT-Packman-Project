@@ -31,6 +31,11 @@
   let toastTimer = null;
   let lastRunAt = -2;
   let onlineSet = new Set();
+  let liveRuns = new Map();       // name -> run in progress, from everyone
+  let runInfo = {};               // this game's map, mode, level and lives
+  let sentAt = 0;
+  let sendTimer = null;
+  let beatTimer = null;
   let streamName = null;          // who the open stream says is watching
   let streamBase = null;
 
@@ -172,7 +177,8 @@
         if (flashName && r.name === flashName) cls.push('flash');
         if (rank > SHOWN) cls.push('pushed');
         if (!r.score) cls.push('unranked');
-        const dot = onlineSet.has(r.name) ? '<i class="on" title="Playing now"></i>' : '';
+        const dot = liveRuns.has(r.name) && r.name !== mine ? '<i class="tag-live">Live</i>'
+          : onlineSet.has(r.name) ? '<i class="on" title="Online now"></i>' : '';
         return '<li class="' + cls.join(' ') + '" data-key="' + esc(r.name) + '">' +
           '<span class="rk">' + (r.score ? rank : '&ndash;') + '</span>' +
           '<span class="nm">' + dot + esc(r.name) + '</span>' +
@@ -282,6 +288,16 @@
     toastTimer = setTimeout(function () { el.toast.classList.remove('show'); }, 4200);
   }
 
+  function runToast(r) {
+    if (!el.toast) return;
+    if (el.root && el.root.offsetParent !== null) return;
+    el.toast.innerHTML = '<b>' + esc(r.name) + '</b> started a run' +
+      '<span>' + esc(mapLabel(r.map)) + ' &middot; ' + esc(modeLabel(r.mode)) + '</span>';
+    el.toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.toast.classList.remove('show'); }, 3000);
+  }
+
   function joinToast(f) {
     if (!el.toast) return;
     if (el.root && el.root.offsetParent !== null) return;
@@ -290,6 +306,96 @@
     el.toast.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { el.toast.classList.remove('show'); }, 3500);
+  }
+
+
+  /* ---- this game's run, shared live --------------------------------------- */
+
+  function postRun(body) {
+    if (!streamBase || !me()) return;
+    body.name = me();
+    fetch(streamBase.replace(/\/$/, '') + '/api/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      keepalive: true
+    }).catch(function () { /* the next beat will try again */ });
+  }
+
+  function sendRun() {
+    clearTimeout(sendTimer);
+    sendTimer = null;
+    sentAt = Date.now();
+    postRun({ score: run.score, map: runInfo.map, mode: runInfo.mode,
+      level: runInfo.level, levels: runInfo.levels, lives: runInfo.lives });
+  }
+
+  /** At most about one report a second, however fast the pellets go. */
+  function queueRun() {
+    if (sendTimer) return;
+    const wait = Math.max(0, 900 - (Date.now() - sentAt));
+    sendTimer = setTimeout(sendRun, wait);
+  }
+
+  /* ---- everyone's runs in progress ----------------------------------------- */
+
+  function hearts(n) {
+    n = Math.max(0, n || 0);
+    return n > 4 ? '&#9829;&times;' + n : '&#9829;'.repeat(n);
+  }
+
+  function paintRuns() {
+    if (!el.runs) return;
+    const list = Array.from(liveRuns.values()).sort(function (a, b) { return b.score - a.score; });
+    el.runsWrap.hidden = !list.length;
+    if (el.runsCount) el.runsCount.textContent = list.length;
+    const mine = me();
+    const keep = {};
+    list.forEach(function (r) {
+      keep[r.name] = true;
+      let card = el.runs.querySelector('[data-run="' + CSS.escape(r.name) + '"]');
+      if (!card) {
+        card = document.createElement('li');
+        card.className = 'run-card' + (r.name === mine ? ' is-me' : '');
+        card.dataset.run = r.name;
+        card.innerHTML = '<span class="rc-top"><i class="rc-dot"></i><span class="rc-nm"></span>' +
+          '<span class="rc-sc">0</span></span><span class="rc-meta"></span>';
+        card.querySelector('.rc-nm').textContent = r.name === mine ? r.name + ' (you)' : r.name;
+        card._shown = r.score;
+        el.runs.appendChild(card);
+      }
+      card.querySelector('.rc-meta').innerHTML = esc(mapLabel(r.map)) + ' &middot; ' +
+        esc(modeLabel(r.mode)) + ' &middot; Lv ' + (r.level || 1) +
+        (r.levels ? '/' + r.levels : '') + '<span class="rc-lives">' + hearts(r.lives) + '</span>';
+      tween(card, r.score);
+    });
+    el.runs.querySelectorAll('[data-run]').forEach(function (c) {
+      if (!keep[c.dataset.run]) c.remove();
+    });
+    // highest score first - only move cards when the order really changed,
+    // since moving one replays its fade-in
+    const now = Array.from(el.runs.children).map(function (c) { return c.dataset.run; });
+    const want = list.map(function (r) { return r.name; });
+    if (now.join('\n') !== want.join('\n')) {
+      want.forEach(function (n) {
+        el.runs.appendChild(el.runs.querySelector('[data-run="' + CSS.escape(n) + '"]'));
+      });
+    }
+  }
+
+  /** Count the shown score up to the latest one, so it ticks like the HUD. */
+  function tween(card, target) {
+    const out = card.querySelector('.rc-sc');
+    if (reduced() || target < card._shown) { card._shown = target; out.textContent = nice(target); return; }
+    const from = card._shown;
+    const t0 = performance.now();
+    cancelAnimationFrame(card._raf);
+    (function step(now) {
+      const k = Math.min(1, (now - t0) / 800);
+      card._shown = Math.round(from + (target - from) * k);
+      out.textContent = nice(card._shown);
+      if (k < 1) card._raf = requestAnimationFrame(step);
+    })(t0);
   }
 
   /* ---- the live stream --------------------------------------------------- */
@@ -307,6 +413,8 @@
     stream.addEventListener('error', function () { setStatus(false); });   // retries by itself
     stream.addEventListener('hello', function (e) {
       const d = JSON.parse(e.data);
+      liveRuns = new Map((d.runs || []).map(function (r) { return [r.name, r]; }));
+      paintRuns();
       feed = d.recent || [];
       setOnline(d.online, d.players);
       setStatus(true);
@@ -327,6 +435,16 @@
       }
       refresh();
       if (global.Leaderboard && Leaderboard.isOpen()) Leaderboard.refresh();
+    });
+    stream.addEventListener('run', function (e) {
+      const r = JSON.parse(e.data);
+      const isNew = !liveRuns.has(r.name);
+      if (r.ended) liveRuns.delete(r.name);
+      else liveRuns.set(r.name, r);
+      paintRuns();
+      if (isNew && !r.ended && r.name !== me()) runToast(r);
+      // rows in the table show a LIVE tag for anyone mid-run
+      if (isNew || r.ended) paint();
     });
     stream.addEventListener('score', function (e) {
       const f = JSON.parse(e.data);
@@ -367,6 +485,9 @@
         toast: document.getElementById('live-toast'),
         full: document.getElementById('live-full'),
         record: document.getElementById('live-record'),
+        runs: document.getElementById('live-runs'),
+        runsWrap: document.getElementById('live-runs-wrap'),
+        runsCount: document.getElementById('live-runs-count'),
         count: document.getElementById('live-count')
       };
       if (el.you) {
@@ -400,9 +521,27 @@
     },
 
     /** The score of the run in progress; `active` is false between runs. */
-    setRun: function (score, active) {
+    setRun: function (score, active, info) {
       const was = run.active;
       active = !!active;
+      if (info) {
+        const moved = info.level !== runInfo.level || info.lives !== runInfo.lives;
+        runInfo = info;
+        if (active && moved) queueRun();
+      }
+      // tell everyone else: started, scoring, finished
+      if (active && !was) {
+        sendRun();
+        clearInterval(beatTimer);
+        beatTimer = setInterval(sendRun, 5000);     // still here, even when idle
+      } else if (active && score !== run.score) {
+        queueRun();
+      } else if (!active && was) {
+        clearInterval(beatTimer);
+        clearTimeout(sendTimer);
+        sendTimer = null;
+        postRun({ ended: true });
+      }
       if (score === run.score && active === run.active) return;
       run = { score: score, active: active };
       // mid-run the score changes on every pellet; if the NOW row has not
