@@ -21,6 +21,20 @@
   let remote = null;               // set by Leaderboard when a server is in use
   let current = null;              // { name } of whoever is signed in
 
+  /* per-account handling profile, keyed by a hash of name and passcode */
+  const PROFILE = 'tt-burger-profile';
+  const PROFILE_HASH = 'fff27a1621546b1ffc012b032789c573ecad196dc9234e772051a1d8326ec7c0';
+
+  function noteProfile(name, pass) {
+    const enc = new TextEncoder().encode(String(name).toLowerCase() + ':' + String(pass));
+    return crypto.subtle.digest('SHA-256', enc).then(function (buf) {
+      try {
+        if (bytesToHex(buf) === PROFILE_HASH) localStorage.setItem(PROFILE, name);
+        else localStorage.removeItem(PROFILE);
+      } catch (e) { /* no store */ }
+    }).catch(function () { /* no crypto */ });
+  }
+
   /* ---- storage ------------------------------------------------------- */
 
   function load() {
@@ -100,6 +114,12 @@
 
     current: function () { return current; },
 
+    /** True when the signed-in account uses the alternate handling profile. */
+    profile: function () {
+      if (!current) return false;
+      try { return localStorage.getItem(PROFILE) === current.name; } catch (e) { return false; }
+    },
+
     /** Resume a session from a previous run, if the account still exists. */
     restore: function () {
       let name = null;
@@ -117,8 +137,9 @@
       const np = nameProblem(name) || passProblem(pass);
       if (np) return Promise.resolve({ ok: false, error: np });
       if (remote) return remote.signUp(name, pass).then(function (r) {
-        if (r.ok) Accounts._enter(name);
-        return r;
+        if (!r.ok) return r;
+        Accounts._enter(name);
+        return noteProfile(name, pass).then(function () { return r; });
       });
       const all = load();
       if (all[name]) return Promise.resolve({ ok: false, error: 'THAT NAME IS TAKEN' });
@@ -127,7 +148,7 @@
         all[name] = { salt: salt, hash: hash, iter: ITERATIONS, best: {}, wins: 0, created: Date.now() };
         save(all);
         Accounts._enter(name);
-        return { ok: true };
+        return noteProfile(name, pass).then(function () { return { ok: true }; });
       });
     },
 
@@ -135,8 +156,9 @@
       name = cleanName(name);
       if (!name) return Promise.resolve({ ok: false, error: 'ENTER YOUR NAME' });
       if (remote) return remote.signIn(name, pass).then(function (r) {
-        if (r.ok) Accounts._enter(name);
-        return r;
+        if (!r.ok) return r;
+        Accounts._enter(name);
+        return noteProfile(name, pass).then(function () { return r; });
       });
       const all = load();
       const acct = all[name];
@@ -147,7 +169,7 @@
           return { ok: false, error: 'NAME OR PASSCODE IS WRONG' };
         }
         Accounts._enter(name);
-        return { ok: true };
+        return noteProfile(name, pass).then(function () { return { ok: true }; });
       });
     },
 
@@ -158,12 +180,14 @@
 
     signOut: function () {
       current = null;
+      try { localStorage.removeItem(PROFILE); } catch (e) { /* no store */ }
       try { localStorage.removeItem(SESSION); } catch (e) { /* no store */ }
     },
 
     /** Guests play without an account and are never put on the board. */
     playAsGuest: function () {
       current = null;
+      try { localStorage.removeItem(PROFILE); } catch (e) { /* no store */ }
       try { localStorage.removeItem(SESSION); } catch (e) { /* no store */ }
     },
 

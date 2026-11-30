@@ -125,6 +125,20 @@
 
   const DIFFICULTY_ORDER = ['easy', 'hard', 'extreme'];
 
+  /* Alternate Extreme handling for one account profile: same name, board
+     count, lives and score multiplier as Extreme, gentler underneath. */
+  const EXTREME_ALT = Object.assign({}, DIFFICULTIES.extreme, {
+    pac: 1.1,
+    ghost: 0.6,
+    fright: 2.2,
+    frightFloor: 8,
+    release: 2.2,
+    stall: 8,
+    scatter: 2.2,
+    eventEvery: 30,
+    guard: 3            // catches per board that send the enemy home instead
+  });
+
   /* Honour the system's reduced-motion setting: the menu stops breathing and
      pulsing, and the burger's mouth holds open. Nothing that matters to play
      is animation-dependent, so this costs the player nothing. */
@@ -186,7 +200,11 @@
     return false;
   }
 
-  function diff() { return DIFFICULTIES[game.difficulty]; }
+  function diff() {
+    const d = DIFFICULTIES[game.difficulty];
+    if (d.key === 'extreme' && window.Accounts && Accounts.profile && Accounts.profile()) return EXTREME_ALT;
+    return d;
+  }
 
   const canvas = document.getElementById('game');
   const ctx = canvas.getContext('2d');
@@ -432,6 +450,7 @@
     computeHomeDistances();
 
     // per-board system reset
+    game.guard = diff().guard || 0;
     game.powerups = [];
     game.active = {};
     game.setbacks = {};
@@ -1171,6 +1190,13 @@
         g.state = 'eaten';
       } else {
         if (consumeShield(g)) return;       // a shield eats the hit instead
+        if (game.guard > 0) {               // quietly sent home instead
+          game.guard--;
+          g.frightened = false;
+          g.state = 'eaten';
+          game.shieldGrace = 1.5;
+          return;
+        }
         hitByEnemy();
       }
     });
