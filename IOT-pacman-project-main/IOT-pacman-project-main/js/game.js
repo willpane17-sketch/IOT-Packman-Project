@@ -500,6 +500,7 @@
     if (!window.Leaderboard) return;
     Leaderboard.setScope(game.mapKey, game.difficulty,
       currentMap().name + ' / ' + diff().name);
+    if (window.LiveBoard) LiveBoard.setScope(game.mapKey, game.difficulty, currentMap().name, diff().name);
   }
 
   function setDifficulty(key) {
@@ -3384,6 +3385,11 @@
 
   /** Compact buttons that cycle the map and mode, live only between runs. */
   function renderModeButtons() {
+    // the live board follows the run: shown while playing, gone between runs
+    if (window.LiveBoard) {
+      LiveBoard.setRun(game.score, game.state !== STATE.TITLE &&
+        game.state !== STATE.GAME_OVER && game.state !== STATE.WIN);
+    }
     const open = modeSelectable();
     if (hud.modeBtn) {
       const d = diff();
@@ -3861,6 +3867,10 @@
   renderLootRow();
   requestAnimationFrame(frame);
 
+  if (window.LiveBoard) {
+    LiveBoard.init();
+    LiveBoard.setScope(game.mapKey, game.difficulty, currentMap().name, diff().name);
+  }
   if (window.Leaderboard) {
     Leaderboard.init(function () {
       // the board is ranked per map and mode, so tell it which is showing

@@ -147,6 +147,47 @@ function serveFile(req, res) {
   });
 }
 
+/* ---- live updates ----------------------------------------------------- */
+/* Server-Sent Events: every open game keeps one connection here and is told
+   the moment a score lands, so the in-game board moves without polling. */
+
+const clients = new Set();
+const recent = [];                         // the last few runs, newest first
+const RECENT_MAX = 12;
+
+function push(res, event, payload) {
+  try { res.write('event: ' + event + '\ndata: ' + JSON.stringify(payload) + '\n\n'); }
+  catch (e) { clients.delete(res); }
+}
+
+function broadcast(event, payload) {
+  clients.forEach(function (res) { push(res, event, payload); });
+}
+
+function presence() { broadcast('online', { online: clients.size }); }
+
+function openStream(req, res) {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    'Connection': 'keep-alive',
+    'X-Accel-Buffering': 'no',             // stop proxies holding events back
+    'Access-Control-Allow-Origin': '*'
+  });
+  res.write('retry: 3000\n\n');
+  clients.add(res);
+  push(res, 'hello', { online: clients.size, recent: recent });
+  presence();
+  req.on('close', function () { clients.delete(res); presence(); });
+}
+
+// a comment line every 20s keeps idle connections open through proxies
+setInterval(function () {
+  clients.forEach(function (res) {
+    try { res.write(': ping\n\n'); } catch (e) { clients.delete(res); }
+  });
+}, 20000).unref();
+
 /* ---- the API ---------------------------------------------------------- */
 
 function rows(map, mode) {
@@ -178,6 +219,11 @@ const server = http.createServer(function (req, res) {
     return;
   }
 
+  if (url === '/api/live' && req.method === 'GET') {
+    openStream(req, res);
+    return;
+  }
+
   if (url === '/api/leaderboard' && req.method === 'GET') {
     const q = new URL(req.url, 'http://x').searchParams;
     send(res, 200, { ok: true, rows: rows(q.get('map'), q.get('mode')) });
@@ -196,6 +242,7 @@ const server = http.createServer(function (req, res) {
         data.players[name] = { salt: salt, hash: h, best: {}, wins: 0, played: 0, created: Date.now() };
         save();
         console.log('new player:', name);
+        broadcast('player', { name: name });
         send(res, 200, { ok: true });
       });
     }).catch(function () { send(res, 400, { ok: false, error: 'BAD REQUEST' }); });
@@ -231,14 +278,25 @@ const server = http.createServer(function (req, res) {
       if (!Number.isFinite(score) || score < 0 || score > 100000000) {
         return send(res, 200, { ok: false, error: 'BAD SCORE' });
       }
-      const slot = String(b.map || '?') + '|' + String(b.mode || '?');
+      const map = String(b.map || '?').slice(0, 24);
+      const mode = String(b.mode || '?').slice(0, 24);
+      const slot = map + '|' + mode;
+      const points = Math.round(score);
       p.best = p.best || {};
-      if (!p.best[slot] || score > p.best[slot]) p.best[slot] = Math.round(score);
+      const pb = !p.best[slot] || points > p.best[slot];
+      if (pb) p.best[slot] = points;
       if (b.won) p.wins = (p.wins || 0) + 1;
       p.played = (p.played || 0) + 1;
       p.last = Date.now();
       save();
-      send(res, 200, { ok: true });
+      const board = rows(map, mode).filter(function (r) { return r.score > 0; });
+      const rank = board.findIndex(function (r) { return r.name === name; }) + 1;
+      const run = { name: name, score: points, map: map, mode: mode, won: !!b.won,
+        pb: pb, rank: rank || null, at: p.last };
+      recent.unshift(run);
+      if (recent.length > RECENT_MAX) recent.length = RECENT_MAX;
+      broadcast('score', run);
+      send(res, 200, { ok: true, pb: pb, rank: rank || null });
     }).catch(function () { send(res, 400, { ok: false, error: 'BAD REQUEST' }); });
     return;
   }

@@ -25,6 +25,7 @@
 
   const LOCAL_LABEL = 'This machine only · see LEADERBOARD.md to share one';
   let backendLabel = LOCAL_LABEL;
+  let backendBase = null;          // where the live stream is, when shared
 
   function serverUrl() {
     // ?server=http://host:port on the URL, or a value saved from last time
@@ -45,6 +46,7 @@
     const explicit = serverUrl();
     if (explicit) {
       Accounts.useRemote(makeRemote(explicit));
+      backendBase = explicit;
       backendLabel = 'Shared board · ' + explicit;
       return Promise.resolve();
     }
@@ -57,6 +59,7 @@
       .then(function (j) {
         if (j && j.ok) {
           Accounts.useRemote(makeRemote(location.origin));
+          backendBase = location.origin;
           backendLabel = 'Shared board · ' + location.origin;
         } else {
           backendLabel = LOCAL_LABEL;
@@ -171,6 +174,7 @@
     el.who.hidden = false;
     el.who.textContent = me ? me.name : 'Guest · sign in';
     el.who.title = me ? 'Signed in as ' + me.name + ' - click to sign out' : 'Click to sign in';
+    if (global.LiveBoard) LiveBoard.repaint();
   }
 
   const Leaderboard = {
@@ -239,8 +243,12 @@
       Accounts.restore();
       finish();
       return resolveBackend().then(function () {
+        // a saved sign-in could only be checked against this browser before
+        // the server was found; now it is known, pick the session back up
+        if (Accounts.isRemote() && !Accounts.current()) Accounts.restore();
         if (el.where) el.where.textContent = backendLabel;
         updateWho();
+        if (global.LiveBoard) LiveBoard.connect(backendBase);
       });
     },
 
@@ -273,6 +281,7 @@
       if (!Accounts.current()) return Promise.resolve({ ok: false });
       return Accounts.submit(score, map, mode, won).then(function (r) {
         refresh();
+        if (global.LiveBoard) LiveBoard.refresh();
         return r;
       });
     },

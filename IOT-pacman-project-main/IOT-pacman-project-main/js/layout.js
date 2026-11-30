@@ -36,7 +36,14 @@
     const bodyStyle = getComputedStyle(document.body);
     const bodyPad = parseFloat(bodyStyle.paddingTop) + parseFloat(bodyStyle.paddingBottom);
     const chrome = stageChrome(stage);
-    const widthCap = global.innerWidth * (narrow ? 0.96 : 0.94) - chrome;
+    // the live leaderboard docks beside the board on wide screens, so the
+    // board gives up that much width
+    const live = document.getElementById('live');
+    let side = 0;
+    if (live && getComputedStyle(live).display !== 'none') {
+      side = live.offsetWidth + (parseFloat(bodyStyle.columnGap) || 0);
+    }
+    const widthCap = global.innerWidth * (narrow ? 0.96 : 0.94) - chrome - side;
     root.style.setProperty('--stage-chrome', chrome + 'px');
 
     // Two passes: the first sizes the board, the second corrects for the HUD
