@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Burger Munch</title>
+<meta name="description" content="A Pac-Man style arcade game set in Tilted Towers, starring a pixel burger and four Jonesy ghosts.">
+<link rel="icon" href="assets/icon.png">
+<link rel="stylesheet" href="css/fonts.css">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <canvas id="backdrop" aria-hidden="true"></canvas>
+
+  <!-- the sign-in gate; hidden the moment somebody is in -->
+  <div class="gate" id="gate" hidden>
+    <div class="gate-card">
+      <h2>Burger Munch</h2>
+      <p class="gate-sub">Optional &mdash; only needed to appear on the leaderboard</p>
+
+      <form id="gate-form" autocomplete="off">
+        <label for="gate-name">Player name</label>
+        <input id="gate-name" name="name" type="text" maxlength="14" required
+               autocapitalize="characters" spellcheck="false" placeholder="2-14 characters">
+
+        <label for="gate-pass">Passcode</label>
+        <input id="gate-pass" name="pass" type="password" minlength="4" required
+               placeholder="at least 4 characters">
+        <p class="gate-warn">Not a real account &mdash; do not reuse a password you use elsewhere.</p>
+
+        <p class="gate-error" id="gate-error" role="alert"></p>
+
+        <div class="gate-buttons">
+          <button type="submit" id="gate-in" class="primary">Sign in</button>
+          <button type="button" id="gate-new">Create account</button>
+        </div>
+      </form>
+
+      <button type="button" id="gate-guest" class="gate-guest">Back to the game &mdash; play without an account</button>
+
+      <div class="gate-board">
+        <h3>Leaderboard <span id="gate-board-scope"></span></h3>
+        <ol id="gate-board-list"><li class="empty">No scores yet</li></ol>
+        <p class="gate-where" id="gate-where"></p>
+      </div>
+    </div>
+  </div>
+
+  <div class="shell">
+    <header class="topbar">
+      <div class="stat hud-score">
+        <span class="label">Score</span>
+        <span class="value" id="score">000000</span>
+        <span class="loot-row" id="loot-row" aria-label="Loot collected"></span>
+      </div>
+      <div class="stat title-block">
+        <h1>Burger Munch <span id="map-title">Tilted Towers</span></h1>
+      </div>
+      <div class="stat right hud-high">
+        <span class="label"><i class="px-icon px-trophy" aria-hidden="true"></i>High score</span>
+        <span class="value" id="highscore">000000</span>
+        <button class="who" id="who" type="button" hidden></button>
+      </div>
+    </header>
+
+    <div class="stage">
+      <canvas id="game" width="672" height="744" aria-label="Game board"></canvas>
+    </div>
+
+    <footer class="bottombar">
+      <div class="stat module">
+        <span class="label"><i class="px-icon px-heart" aria-hidden="true"></i>Lives</span>
+        <span class="value" id="lives"></span>
+      </div>
+      <div class="stat module">
+        <span class="label"><i class="px-icon px-storm" aria-hidden="true"></i>Storm</span>
+        <span class="value">Lv <span id="level">1</span></span>
+      </div>
+      <div class="stat module module-map">
+        <span class="label"><i class="px-icon px-pin" aria-hidden="true"></i>Map</span>
+        <button class="mode-btn map-btn" id="map-btn" type="button"
+                title="Click to change map (or press left and right)">Tilted Towers</button>
+      </div>
+      <div class="stat module">
+        <span class="label"><i class="px-icon px-star" aria-hidden="true"></i>Mode</span>
+        <button class="mode-btn" id="mode-btn" type="button"
+                title="Click to change difficulty (or press 1, 2, 3)">Easy</button>
+      </div>
+      <div class="controls">
+        <button id="pause-btn" type="button" title="Pause / resume (P)">Pause</button>
+        <button id="mute-btn" type="button" title="Sound on / off (M)">Sound on</button>
+        <button id="fullscreen-btn" type="button" title="Full screen (F)">Full screen</button>
+        <button id="board-btn" type="button" title="Leaderboard and sign in">Board</button>
+      </div>
+    </footer>
+
+    <div class="dpad" aria-hidden="true">
+      <button data-dir="up" type="button">▲</button>
+      <div class="dpad-row">
+        <button data-dir="left" type="button">◀</button>
+        <button data-dir="down" type="button">▼</button>
+        <button data-dir="right" type="button">▶</button>
+      </div>
+    </div>
+
+    <p class="hint">
+      <kbd>Arrows</kbd> / <kbd>WASD</kbd> move &middot; <kbd>Enter</kbd> start &middot;
+      <kbd>P</kbd> pause &middot; <kbd>M</kbd> sound &middot; <kbd>F</kbd> full screen
+    </p>
+  </div>
+
+  <script src="js/fx.js"></script>
+  <script src="js/achievements.js"></script>
+  <script src="js/backdrop.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/maze.js"></script>
+  <script src="js/sprites.js"></script>
+  <script src="js/render.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/quiz.js"></script>
+  <script src="js/accounts.js"></script>
+  <script src="js/leaderboard.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>

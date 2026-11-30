@@ -1,0 +1,805 @@
+/* Tilted Towers Burger Munch - shell + HUD styling */
+:root {
+  --icon-pause: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 5 5' shape-rendering='crispEdges'%3E%3Cpath fill='%233a2000' d='M0 0h2v1H0zM3 0h2v1H3zM0 1h2v1H0zM3 1h2v1H3zM0 2h2v1H0zM3 2h2v1H3zM0 3h2v1H0zM3 3h2v1H3zM0 4h2v1H0zM3 4h2v1H3z'/%3E%3C/svg%3E");
+  --icon-resume: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 5 5' shape-rendering='crispEdges'%3E%3Cpath fill='%233a2000' d='M0 0h1v1H0zM0 1h3v1H0zM0 2h5v1H0zM0 3h3v1H0zM0 4h1v1H0z'/%3E%3C/svg%3E");
+  --icon-full: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 7' shape-rendering='crispEdges'%3E%3Cpath fill='%233a2000' d='M0 0h2v1H0zM5 0h2v1H5zM0 1h1v1H0zM6 1h1v1H6zM0 5h1v1H0zM6 5h1v1H6zM0 6h2v1H0zM5 6h2v1H5z'/%3E%3C/svg%3E");
+  --icon-sound: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 6' shape-rendering='crispEdges'%3E%3Cpath fill='%233a2000' d='M2 0h1v1H2zM1 1h2v1H1zM5 1h1v1H5zM0 2h3v1H0zM4 2h1v1H4zM6 2h1v1H6zM0 3h3v1H0zM4 3h1v1H4zM6 3h1v1H6zM1 4h2v1H1zM5 4h1v1H5zM2 5h1v1H2z'/%3E%3C/svg%3E");
+  --icon-mute: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 6' shape-rendering='crispEdges'%3E%3Cpath fill='%233a2000' d='M2 0h1v1H2zM1 1h2v1H1zM4 1h1v1H4zM6 1h1v1H6zM0 2h3v1H0zM5 2h1v1H5zM0 3h3v1H0zM5 3h1v1H5zM1 4h2v1H1zM4 4h1v1H4zM6 4h1v1H6zM2 5h1v1H2z'/%3E%3C/svg%3E");
+  --icon-board: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 7' shape-rendering='crispEdges'%3E%3Cpath fill='%233a2000' d='M0 0h7v1H0zM0 1h1v1H0zM2 1h3v1H2zM6 1h1v1H6zM1 2h5v1H1zM2 3h3v1H2zM3 4h1v1H3zM2 5h3v1H2zM1 6h5v1H1z'/%3E%3C/svg%3E");
+  /* The board is 28x31 tiles, so its aspect ratio is 0.903 wide-to-tall.
+     Size it from whichever runs out first - the width of the window or the
+     height left over after the HUD - and let it grow as far as it can. */
+  --chrome: 265px;
+  --board: min(94vw, calc((100vh - var(--chrome)) * 0.903), 1040px);
+  --grass-dark: #2f5220;
+  --grass: #47762f;
+  --road: #26282d;
+  --gold: #ffd447;
+  --ink: #0d1411;
+}
+
+* { box-sizing: border-box; }
+
+html {
+  /* fallback while the aerial map paints */
+  background: linear-gradient(160deg, var(--grass) 0%, var(--grass-dark) 60%, #22381a 100%);
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  color: #fff;
+  font-family: 'Press Start 2P', 'Courier New', monospace;
+  -webkit-font-smoothing: none;
+}
+
+body { background: transparent; }
+
+/* The procedurally drawn Tilted Towers map sits behind everything.
+   It stays at z-index 0 with the shell above it - a negative z-index would
+   drop it behind the page background and hide it. */
+#backdrop {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  display: block;
+  pointer-events: none;
+}
+
+@supports (height: 100svh) {
+  :root { --board: min(94vw, calc((100svh - var(--chrome)) * 0.903), 1040px); }
+}
+
+body {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 14px 10px 26px;
+}
+
+.shell {
+  position: relative;
+  z-index: 1;
+  /* board + the stage's padding and border, so the HUD lines up with it */
+  width: min(calc(var(--board) + var(--stage-chrome, 26px)), 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.topbar, .bottombar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: rgba(8, 16, 12, 0.82);
+  backdrop-filter: blur(2px);
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  box-shadow: 0 6px 0 rgba(0, 0, 0, 0.35);
+  flex-wrap: wrap;
+}
+
+.stat { display: flex; flex-direction: column; gap: 6px; }
+.stat.right { text-align: right; }
+
+.label {
+  font-size: clamp(8px, calc(var(--board) / 56), 13px);
+  letter-spacing: 1px;
+  color: #9fe07a;
+  text-transform: uppercase;
+}
+
+.value {
+  font-size: clamp(13px, calc(var(--board) / 34), 22px);
+  color: var(--gold);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 18px;
+}
+
+.title-block { flex: 1; text-align: center; }
+
+.title-block h1 {
+  margin: 0;
+  font-size: clamp(12px, calc(var(--board) / 38), 20px);
+  line-height: 1.6;
+  color: #fff;
+  text-shadow: 2px 2px 0 #000, 0 0 12px rgba(255, 212, 71, 0.5);
+}
+
+.title-block h1 span {
+  display: block;
+  color: var(--gold);
+  font-size: clamp(10px, calc(var(--board) / 46), 16px);
+}
+
+.stage {
+  position: relative;
+  padding: 10px;
+  background: rgba(6, 10, 8, 0.82);
+  border: 3px solid rgba(255, 255, 255, 0.16);
+  border-radius: 12px;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.55), 0 10px 0 rgba(0, 0, 0, 0.4),
+    inset 0 0 40px rgba(0, 0, 0, 0.6);
+}
+
+canvas#game {
+  display: block;
+  width: var(--board);
+  max-width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  border-radius: 6px;
+  background: var(--road);
+  touch-action: none;
+}
+
+.life {
+  width: clamp(20px, calc(var(--board) / 22), 34px);
+  height: auto;
+  image-rendering: pixelated;
+}
+
+.loot-icon {
+  width: clamp(20px, calc(var(--board) / 24), 30px);
+  height: auto;
+  image-rendering: pixelated;
+}
+
+#loot-row { display: flex; gap: 3px; }
+
+.controls { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+
+/* four buttons now, so keep each on one line and let the ROW wrap instead of
+   the words inside a button */
+.controls button {
+  white-space: nowrap;
+  font-size: clamp(8px, calc(var(--board) / 58), 12px);
+  padding: clamp(8px, calc(var(--board) / 60), 12px) clamp(8px, calc(var(--board) / 56), 14px);
+}
+
+button {
+  font-family: inherit;
+  font-size: clamp(9px, calc(var(--board) / 48), 14px);
+  padding: clamp(9px, calc(var(--board) / 50), 14px) clamp(10px, calc(var(--board) / 44), 18px);
+  color: #06120b;
+  background: linear-gradient(180deg, #ffe07a, #f0a92c);
+  border: 2px solid #7a4c05;
+  border-radius: 8px;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #6b3f04;
+}
+
+button:active { transform: translateY(2px); box-shadow: 0 1px 0 #6b3f04; }
+
+.dpad { display: none; margin-top: 4px; }
+.dpad-row { display: flex; gap: 10px; justify-content: center; }
+
+.dpad button {
+  width: 62px;
+  height: 48px;
+  font-size: 16px;
+  margin: 4px auto;
+  display: block;
+  background: linear-gradient(180deg, #6fd0ff, #2b86c9);
+  border-color: #114b70;
+  box-shadow: 0 3px 0 #0d3a56;
+  color: #04202f;
+}
+
+.hint {
+  margin: 0;
+  padding: 9px 12px;
+  font-size: clamp(8px, calc(var(--board) / 58), 12px);
+  line-height: 1.9;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.88);
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.6);
+  /* the map shows through behind this, so keep a dark chip under the text */
+  background: rgba(8, 16, 12, 0.6);
+  border: 2px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+}
+
+kbd {
+  background: rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+
+@media (max-width: 620px) {
+  :root { --chrome: 210px; --board: min(96vw, calc((100vh - 210px) * 0.903)); }
+  .dpad { display: block; }
+}
+
+@supports (height: 100svh) {
+  @media (max-width: 620px) {
+    :root { --board: min(96vw, calc((100svh - 210px) * 0.903)); }
+  }
+}
+
+@media (pointer: coarse) {
+  .dpad { display: block; }
+}
+
+/* Short windows: trim the chrome so the maze keeps the space instead.
+   The controls are spelled out on the title screen, so the hint line goes
+   first. */
+@media (max-height: 850px) and (min-width: 621px) {
+  body { padding: 8px 10px 10px; }
+  .shell { gap: 6px; }
+  .topbar, .bottombar { padding: 6px 10px; }
+  .stage { padding: 6px; }
+  .hint { display: none; }
+  .stat { gap: 3px; }
+}
+
+@media (max-height: 700px) and (min-width: 621px) {
+  .topbar .title-block { display: none; }
+}
+
+/* In full screen the board owns the window, so drop the outer breathing room. */
+:fullscreen body { padding: 6px 8px 8px; }
+:fullscreen .hint { display: none; }
+
+#lives {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.life-count { color: var(--gold); }
+
+/* Difficulty picker: one compact button that cycles modes. It is only live
+   between runs, which it shows by going flat and unclickable during a game. */
+.mode-btn {
+  --mode-color: var(--gold);
+  padding: 4px 10px;
+  font-size: clamp(11px, calc(var(--board) / 40), 18px);
+  color: #06120b;
+  background: linear-gradient(180deg, #ffffff, var(--mode-color));
+  border: 2px solid rgba(0, 0, 0, 0.45);
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.45);
+  min-height: 0;
+}
+
+.mode-btn:disabled {
+  cursor: default;
+  opacity: 0.75;
+  box-shadow: none;
+  transform: none;
+}
+
+.map-btn {
+  --mode-color: #8fd0ff;
+  background: linear-gradient(180deg, #ffffff, var(--mode-color));
+}
+
+/* ==========================================================================
+   The sign-in gate and the leaderboard.
+   Real form controls over the top of the page, styled to match the shell.
+   ========================================================================== */
+.gate {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(4, 10, 8, 0.86);
+  overflow-y: auto;
+}
+
+.gate[hidden] { display: none; }
+
+.gate-card {
+  width: min(460px, 100%);
+  background: #0b1f1a;
+  border: 3px solid var(--gold);
+  border-radius: 6px;
+  padding: 22px 22px 18px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+  color: #dff3ec;
+  font-family: "Press Start 2P", monospace;
+}
+
+.gate-card h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+  color: var(--gold);
+  text-align: center;
+  line-height: 1.5;
+}
+
+.gate-sub {
+  margin: 0 0 18px;
+  font-size: 8px;
+  text-align: center;
+  color: #8fb8b0;
+  line-height: 1.8;
+}
+
+.gate-card label {
+  display: block;
+  font-size: 8px;
+  color: #7ef0ff;
+  margin: 12px 0 6px;
+}
+
+.gate-card input {
+  width: 100%;
+  padding: 11px 10px;
+  font-family: "Press Start 2P", monospace;
+  font-size: 10px;
+  color: #ffffff;
+  background: #071512;
+  border: 2px solid #2d5a50;
+  border-radius: 4px;
+}
+
+.gate-card input:focus {
+  outline: none;
+  border-color: var(--gold);
+}
+
+.gate-card input::placeholder { color: #4f7a72; font-size: 8px; }
+
+.gate-warn {
+  margin: 10px 0 0;
+  font-size: 7px;
+  line-height: 1.9;
+  color: #c9a24a;
+}
+
+.gate-error {
+  margin: 10px 0 0;
+  min-height: 12px;
+  font-size: 7px;
+  line-height: 1.9;
+  color: #ff7a7a;
+}
+
+.gate-buttons {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.gate-card button {
+  flex: 1;
+  padding: 12px 8px;
+  font-family: "Press Start 2P", monospace;
+  font-size: 9px;
+  color: #dff3ec;
+  background: #16382f;
+  border: 2px solid #2d5a50;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.gate-card button:hover:not(:disabled) { border-color: var(--gold); }
+.gate-card button:disabled { opacity: 0.5; cursor: default; }
+
+.gate-card button.primary {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: #241d00;
+}
+
+.gate-guest {
+  width: 100%;
+  margin-top: 10px;
+  font-size: 7px !important;
+  line-height: 1.9;
+  background: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: #8fb8b0 !important;
+  text-decoration: underline;
+}
+
+.gate-guest:hover { color: #dff3ec !important; }
+
+.gate-board {
+  margin-top: 20px;
+  border-top: 2px solid #2d5a50;
+  padding-top: 14px;
+}
+
+.gate-board h3 {
+  margin: 0 0 10px;
+  font-size: 9px;
+  color: var(--gold);
+}
+
+.gate-board h3 span { color: #8fb8b0; font-size: 7px; }
+
+.gate-board ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gate-board li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 8px;
+  line-height: 2.2;
+  color: #dff3ec;
+}
+
+.gate-board li.me { color: var(--gold); }
+.gate-board li.empty { color: #5c857c; justify-content: center; }
+.gate-board .pos { width: 22px; color: #8fb8b0; }
+.gate-board .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gate-board .sc { color: #7ef0ff; }
+.gate-board li.me .sc { color: var(--gold); }
+
+.gate-where {
+  margin: 12px 0 0;
+  font-size: 7px;
+  line-height: 1.9;
+  color: #5c857c;
+  word-break: break-all;
+}
+
+/* who is playing, in the top bar */
+.who {
+  display: block;
+  margin-top: 4px;
+  padding: 3px 7px;
+  font-family: "Press Start 2P", monospace;
+  font-size: 7px;
+  color: #0d1411;
+  background: var(--gold);
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.who[hidden] { display: none; }
+
+@media (max-width: 560px) {
+  .gate-card { padding: 16px 14px 14px; }
+  .gate-card h2 { font-size: 14px; }
+  .gate-buttons { flex-direction: column; }
+}
+
+/* ==========================================================================
+   Polish pass: one consistent panel language across the HUD, proper button
+   states, and animation that stops when the system asks it to.
+   ========================================================================== */
+
+/* The bars read as one set of panels rather than three different boxes. */
+.topbar, .bottombar {
+  background: linear-gradient(180deg, rgba(12, 28, 23, 0.9), rgba(6, 16, 13, 0.9));
+  border-color: rgba(126, 240, 255, 0.18);
+  box-shadow: 0 6px 0 rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.label {
+  color: #7fd0c4;
+  font-size: clamp(7px, calc(var(--board) / 62), 11px);
+  opacity: 0.85;
+}
+
+.value { text-shadow: 0 2px 0 rgba(0, 0, 0, 0.6); }
+
+/* the score lifts very slightly while it is counting up */
+#score {
+  transition: transform 140ms ease-out, color 140ms ease-out;
+  transform-origin: left center;
+}
+
+#score.ticking {
+  color: #fff6c9;
+  transform: scale(1.06);
+}
+
+.title-block h1 { text-shadow: 0 2px 0 #000; }
+
+.stage {
+  border-color: rgba(126, 240, 255, 0.2);
+  box-shadow: 0 16px 34px rgba(0, 0, 0, 0.6), 0 10px 0 rgba(0, 0, 0, 0.45),
+    inset 0 0 44px rgba(0, 0, 0, 0.55);
+}
+
+/* --- buttons: a real set of states ------------------------------------- */
+.controls button, .mode-btn {
+  transition: transform 90ms ease-out, box-shadow 90ms ease-out,
+    filter 120ms ease-out;
+}
+
+.controls button:hover, .mode-btn:hover {
+  filter: brightness(1.12);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 0 #6b3f04;
+}
+
+.controls button:active, .mode-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #6b3f04;
+  filter: brightness(0.96);
+}
+
+.controls button:focus-visible, .mode-btn:focus-visible,
+.gate-card button:focus-visible, .who:focus-visible {
+  outline: 3px solid #7ef0ff;
+  outline-offset: 2px;
+}
+
+.gate-card button { transition: filter 120ms ease-out, border-color 120ms ease-out; }
+.gate-card button:hover:not(:disabled) { filter: brightness(1.1); }
+
+.who { transition: filter 120ms ease-out, transform 90ms ease-out; }
+.who:hover { filter: brightness(1.1); transform: translateY(-1px); }
+
+/* the sign-in panel fades in rather than appearing */
+.gate { animation: gate-in 160ms ease-out; }
+.gate-card { animation: card-in 200ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+
+@keyframes gate-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes card-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+
+.hint {
+  line-height: 2;
+  opacity: 0.86;
+}
+
+/* --- anyone who has asked for less motion gets less of it --------------- */
+@media (prefers-reduced-motion: reduce) {
+  .gate, .gate-card { animation: none; }
+  .controls button, .mode-btn, .who, #score { transition: none; }
+  .controls button:hover, .mode-btn:hover, .who:hover { transform: none; }
+  #score.ticking { transform: none; }
+}
+
+/* The hint is one line at every width. It used to re-wrap as the shell
+   narrowed, which changed the HUD height, which changed the board size,
+   which narrowed the shell again - the sizer could settle on a smaller
+   board than the window had room for. */
+.hint {
+  min-height: 2.4em;
+  white-space: normal;
+  font-size: clamp(7px, calc(var(--board) / 64), 11px);
+}
+
+.hint strong { color: var(--gold); font-weight: normal; }
+
+/* ==========================================================================
+   Pixel icons, generated from '#' patterns into crisp inline SVGs - the
+   same art language as the canvas, and no emoji anywhere in the HUD.
+   ========================================================================== */
+.px-icon {
+  display: inline-block;
+  flex: none;
+  width: 1.15em;
+  height: 1.15em;
+  margin-right: 0.55em;
+  vertical-align: -0.2em;
+  background: no-repeat center / contain;
+}
+.px-trophy { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 7' shape-rendering='crispEdges'%3E%3Cpath fill='%23ffd447' d='M0 0h7v1H0zM0 1h1v1H0zM2 1h3v1H2zM6 1h1v1H6zM1 2h5v1H1zM2 3h3v1H2zM3 4h1v1H3zM2 5h3v1H2zM1 6h5v1H1z'/%3E%3C/svg%3E"); }
+.px-heart { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 6' shape-rendering='crispEdges'%3E%3Cpath fill='%23ff5a6e' d='M1 0h2v1H1zM4 0h2v1H4zM0 1h7v1H0zM0 2h7v1H0zM1 3h5v1H1zM2 4h3v1H2zM3 5h1v1H3z'/%3E%3C/svg%3E"); }
+.px-storm { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 7' shape-rendering='crispEdges'%3E%3Cpath fill='%23c6a6ff' d='M2 0h3v1H2zM1 1h1v1H1zM5 1h1v1H5zM0 2h1v1H0zM3 2h1v1H3zM6 2h1v1H6zM0 3h1v1H0zM2 3h3v1H2zM6 3h1v1H6zM0 4h1v1H0zM3 4h1v1H3zM6 4h1v1H6zM1 5h1v1H1zM5 5h1v1H5zM2 6h3v1H2z'/%3E%3C/svg%3E"); }
+.px-pin { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 5 7' shape-rendering='crispEdges'%3E%3Cpath fill='%239fd4ff' d='M1 0h3v1H1zM0 1h5v1H0zM0 2h2v1H0zM3 2h2v1H3zM0 3h5v1H0zM1 4h3v1H1zM2 5h1v1H2zM2 6h1v1H2z'/%3E%3C/svg%3E"); }
+.px-star { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 5 5' shape-rendering='crispEdges'%3E%3Cpath fill='%23ffd447' d='M2 0h1v1H2zM1 1h3v1H1zM0 2h5v1H0zM1 3h3v1H1zM1 4h1v1H1zM3 4h1v1H3z'/%3E%3C/svg%3E"); }
+.px-player { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 5 7' shape-rendering='crispEdges'%3E%3Cpath fill='%233a2000' d='M1 0h3v1H1zM1 1h3v1H1zM2 2h1v1H2zM0 3h5v1H0zM2 4h1v1H2zM1 5h1v1H1zM3 5h1v1H3zM0 6h1v1H0zM4 6h1v1H4z'/%3E%3C/svg%3E"); }
+.px-pause { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 5 5' shape-rendering='crispEdges'%3E%3Cpath fill='%233a2000' d='M0 0h2v1H0zM3 0h2v1H3zM0 1h2v1H0zM3 1h2v1H3zM0 2h2v1H0zM3 2h2v1H3zM0 3h2v1H0zM3 3h2v1H3zM0 4h2v1H0zM3 4h2v1H3z'/%3E%3C/svg%3E"); }
+.px-resume { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 5 5' shape-rendering='crispEdges'%3E%3Cpath fill='%233a2000' d='M0 0h1v1H0zM0 1h3v1H0zM0 2h5v1H0zM0 3h3v1H0zM0 4h1v1H0z'/%3E%3C/svg%3E"); }
+.px-full { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 7' shape-rendering='crispEdges'%3E%3Cpath fill='%233a2000' d='M0 0h2v1H0zM5 0h2v1H5zM0 1h1v1H0zM6 1h1v1H6zM0 5h1v1H0zM6 5h1v1H6zM0 6h2v1H0zM5 6h2v1H5z'/%3E%3C/svg%3E"); }
+.px-sound { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 6' shape-rendering='crispEdges'%3E%3Cpath fill='%233a2000' d='M2 0h1v1H2zM1 1h2v1H1zM5 1h1v1H5zM0 2h3v1H0zM4 2h1v1H4zM6 2h1v1H6zM0 3h3v1H0zM4 3h1v1H4zM6 3h1v1H6zM1 4h2v1H1zM5 4h1v1H5zM2 5h1v1H2z'/%3E%3C/svg%3E"); }
+.px-mute { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 6' shape-rendering='crispEdges'%3E%3Cpath fill='%233a2000' d='M2 0h1v1H2zM1 1h2v1H1zM4 1h1v1H4zM6 1h1v1H6zM0 2h3v1H0zM5 2h1v1H5zM0 3h3v1H0zM5 3h1v1H5zM1 4h2v1H1zM4 4h1v1H4zM6 4h1v1H6zM2 5h1v1H2z'/%3E%3C/svg%3E"); }
+.px-board { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 7' shape-rendering='crispEdges'%3E%3Cpath fill='%233a2000' d='M0 0h7v1H0zM0 1h1v1H0zM2 1h3v1H2zM6 1h1v1H6zM1 2h5v1H1zM2 3h3v1H2zM3 4h1v1H3zM2 5h3v1H2zM1 6h5v1H1z'/%3E%3C/svg%3E"); }
+
+/* ==========================================================================
+   Arcade HUD. Hard 2px corners and hard drop shadows - the pixel idiom -
+   instead of soft rounded cards.
+   ========================================================================== */
+
+/* --- top bar: score | title | high score, each in its own lane --------- */
+.topbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  border-radius: 3px;
+  border-width: 2px;
+  box-shadow: 0 5px 0 rgba(0, 0, 0, 0.5), inset 0 2px 0 rgba(255, 255, 255, 0.05);
+}
+
+.topbar .title-block {
+  padding: 0 clamp(8px, calc(var(--board) / 40), 18px);
+  border-left: 2px solid rgba(126, 240, 255, 0.1);
+  border-right: 2px solid rgba(126, 240, 255, 0.1);
+}
+
+.hud-high { align-items: flex-end; }
+.hud-high .label { color: #ffd447; display: inline-flex; align-items: center; }
+
+/* the high score is the number worth chasing: a slow gold shimmer */
+#highscore {
+  background: linear-gradient(100deg, #ffd447 0%, #ffd447 42%, #fff7d2 50%, #ffd447 58%, #ffd447 100%);
+  background-size: 320% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+  filter: drop-shadow(0 2px 0 rgba(0, 0, 0, 0.65));
+  animation: hs-shimmer 5s linear infinite;
+}
+
+@keyframes hs-shimmer {
+  0% { background-position: 100% 0; }
+  28% { background-position: 0% 0; }
+  100% { background-position: 0% 0; }
+}
+
+/* the player chip under the high score: readable, and clearly a button */
+.who {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-top: 2px;
+  padding: 4px 8px;
+  font-size: clamp(7px, calc(var(--board) / 66), 10px);
+  color: #ffd447;
+  background: rgba(0, 0, 0, 0.35);
+  border: 2px solid #b8892a;
+  border-radius: 2px;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.5);
+}
+
+.who::before {
+  content: '';
+  width: 0.9em;
+  height: 1.25em;
+  flex: none;
+  background: no-repeat center / contain;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 5 7' shape-rendering='crispEdges'%3E%3Cpath fill='%23ffd447' d='M1 0h3v1H1zM1 1h3v1H1zM2 2h1v1H2zM0 3h5v1H0zM2 4h1v1H2zM1 5h1v1H1zM3 5h1v1H3zM0 6h1v1H0zM4 6h1v1H4z'/%3E%3C/svg%3E");
+}
+
+.who:hover { color: #fff3bd; border-color: #ffd447; }
+
+/* --- buttons: hard corners, a solid ledge to press down onto ------------ */
+.controls button {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 2px;
+  box-shadow: 0 4px 0 #6b3f04;
+}
+
+.controls button::before {
+  content: '';
+  width: 1.05em;
+  height: 1.05em;
+  margin-right: 0.6em;
+  flex: none;
+  background: no-repeat center / contain;
+}
+
+#pause-btn::before { background-image: var(--icon-pause); }
+#pause-btn[data-state='paused']::before { background-image: var(--icon-resume); }
+#fullscreen-btn::before { background-image: var(--icon-full); }
+#mute-btn::before { background-image: var(--icon-sound); }
+#mute-btn[data-state='off']::before { background-image: var(--icon-mute); }
+#board-btn::before { background-image: var(--icon-board); }
+
+.controls button:hover { box-shadow: 0 6px 0 #6b3f04; transform: translateY(-2px); }
+.controls button:active { box-shadow: 0 1px 0 #6b3f04; transform: translateY(3px); }
+
+.mode-btn { border-radius: 2px; }
+.stage { border-radius: 4px; }
+canvas#game { border-radius: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  #highscore { animation: none; }
+  .controls button:hover { transform: none; }
+}
+
+
+/* --- bottom bar: one row of status modules, then a control cluster ------
+   One row matters: every pixel this bar takes is a pixel the board gives up,
+   because the sizer fits the board into whatever the HUD leaves. */
+.bottombar {
+  container-type: inline-size;
+  container-name: bar;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  align-items: stretch;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 3px;
+  box-shadow: 0 5px 0 rgba(0, 0, 0, 0.5), inset 0 2px 0 rgba(255, 255, 255, 0.05);
+}
+
+.bottombar .module {
+  min-width: 0;
+  justify-content: center;
+  padding: 5px 8px 6px;
+  gap: 4px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 2px solid rgba(126, 240, 255, 0.13);
+  border-radius: 2px;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.04), inset 0 -2px 0 rgba(0, 0, 0, 0.35);
+}
+
+.bottombar .module .label { display: inline-flex; align-items: center; white-space: nowrap; }
+.bottombar .module .value { white-space: nowrap; }
+.bottombar .module .mode-btn { align-self: flex-start; }
+
+/* the map name is the longest value: the widest lane and a smaller face */
+.module-map .map-btn {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: clamp(8px, calc(var(--board) / 64), 12px);
+}
+
+/* the four controls as a 2 x 2 cluster of icon keys. Each keeps its words
+   for screen readers and names its key in the tooltip. */
+.bottombar .controls {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 5px;
+  align-content: center;
+}
+
+.bottombar .controls button {
+  width: clamp(26px, calc(var(--board) / 17), 36px);
+  height: clamp(22px, calc(var(--board) / 21), 30px);
+  padding: 0;
+  font-size: 0;
+  justify-content: center;
+}
+
+.bottombar .controls button::before {
+  width: clamp(11px, calc(var(--board) / 42), 15px);
+  height: clamp(11px, calc(var(--board) / 42), 15px);
+  margin: 0;
+}
+
+/* the loot row sits under the score, the same height as the player chip on
+   the other side, so it costs the bar nothing */
+.loot-row {
+  display: flex;
+  gap: 3px;
+  min-height: clamp(14px, calc(var(--board) / 34), 20px);
+}
+
+.loot-row .loot-icon { width: clamp(14px, calc(var(--board) / 34), 20px); }
+
+.who { padding: 2px 7px; }
+
+/* a narrow bar puts the controls on their own row rather than squeezing */
+@container bar (max-width: 470px) {
+  .bottombar { grid-template-columns: auto auto minmax(0, 1fr) auto; }
+  .bottombar .controls {
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(4, auto);
+    justify-content: center;
+  }
+}
+
+/* footer: the keys are what matter, the words step back */
+.hint { color: rgba(206, 228, 224, 0.5); }
+.hint kbd { color: #fff3bd; border-color: rgba(255, 212, 71, 0.55); }
+/* the high score shimmers now and then, not all the time */
+#highscore { animation-duration: 9s; }
