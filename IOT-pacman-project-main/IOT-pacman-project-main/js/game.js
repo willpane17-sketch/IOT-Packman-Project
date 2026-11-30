@@ -130,8 +130,9 @@
   const EXTREME_ALT = Object.assign({}, DIFFICULTIES.extreme, {
     pac: 1.1,
     ghost: 0.6,
-    fright: 2.2,
-    frightFloor: 8,
+    fright: 3.5,        // chug jugs last far longer...
+    frightFloor: 12,    // ...and never under 12 seconds
+    ghostMul: 3,        // and each enemy taken out is worth three times as much
     release: 2.2,
     stall: 8,
     scatter: 2.2,
@@ -1179,7 +1180,7 @@
       if (g.frightened) {
         game.ghostsEaten++;
         game.eliminations++;
-        const points = 200 * Math.pow(2, Math.min(game.ghostsEaten, 4) - 1);
+        const points = 200 * Math.pow(2, Math.min(game.ghostsEaten, 4) - 1) * (diff().ghostMul || 1);
         bumpCombo(g.x, g.y);
         addScore(points, 'enemies', { x: g.x, y: g.y, color: '#7ef0ff' });
         Sound.eatGhost();
