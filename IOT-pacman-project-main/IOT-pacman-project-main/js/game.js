@@ -133,7 +133,6 @@
     fright: 3.5,        // chug jugs last far longer...
     frightFloor: 12,    // ...and never under 12 seconds
     ghostMul: 3,        // and each enemy taken out is worth three times as much
-    enemies: 20,        // a much bigger pack to take out
     release: 2.2,
     stall: 8,
     scatter: 2.2,
@@ -308,7 +307,7 @@
     x: 0, y: 0, dir: 'left', next: 'left', moving: false, mouth: 0, isPac: true
   };
 
-  function makeGhost(def) {
+  const ghosts = GHOST_DEFS.map(function (def) {
     return {
       def: def,
       name: def.name,
@@ -323,23 +322,7 @@
       frame: 0,
       anim: 0
     };
-  }
-  const ghosts = GHOST_DEFS.map(makeGhost);
-
-  /** Grow or shrink the pack for this mode. Extras copy the four originals'
-      personalities, wait in the house, and come out a few at a time. */
-  function setEnemyCount(n) {
-    n = Math.max(GHOST_DEFS.length, n || GHOST_DEFS.length);
-    ghosts.length = Math.min(ghosts.length, n);
-    for (let i = ghosts.length; i < n; i++) {
-      const base = GHOST_DEFS[i % GHOST_DEFS.length];
-      ghosts.push(makeGhost(Object.assign({}, base, {
-        start: { x: 12 + (i % 4), y: 14 },
-        house: true,
-        dotLimit: 2 * (i - 3)
-      })));
-    }
-  }
+  });
 
   /* ------------------------------------------------------------------ */
   /* HELPERS                                                             */
@@ -596,7 +579,6 @@
     game.score = 0;
     game.level = 1;
     game.lives = diff().lives;
-    setEnemyCount(diff().enemies);
     game.eliminations = 0;
     game.combo = 0;
     game.comboMult = 1;
