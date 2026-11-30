@@ -28,6 +28,9 @@
   let flashName = null;
   let toastTimer = null;
   let lastRunAt = -2;
+  let onlineSet = new Set();
+  let streamName = null;          // who the open stream says is watching
+  let streamBase = null;
 
   /** Which place the run in progress would take, or -1 if off the table. */
   function runSlot() {
@@ -81,7 +84,13 @@
   function refresh() {
     if (!global.Accounts || !scope.map) return Promise.resolve();
     return Accounts.table(scope.map, scope.mode).then(function (r) {
-      rows = (r || []).filter(function (x) { return x.score > 0; });
+      // everyone who has an account is on the board; players with no run
+      // here yet sit underneath the ranked ones until they post a score
+      rows = (r || []).slice();
+      rows.sort(function (a, b) {
+        return (b.score - a.score) ||
+          (onlineSet.has(b.name) - onlineSet.has(a.name)) || a.name.localeCompare(b.name);
+      });
       paint();
     }).catch(function () { /* offline - keep what we had */ });
   }
@@ -133,8 +142,8 @@
 
     const before = snapshot();
     if (!items.length) {
-      el.list.innerHTML = '<li class="live-empty"><b>No scores yet</b>' +
-        '<span>Finish a run signed in to claim #1</span></li>';
+      el.list.innerHTML = '<li class="live-empty"><b>Nobody here yet</b>' +
+        '<span>Sign in to join the board</span></li>';
     } else {
       let shift = 0;
       el.list.innerHTML = items.map(function (it) {
@@ -152,10 +161,13 @@
         if (mine && r.name === mine) cls.push('is-me');
         if (flashName && r.name === flashName) cls.push('flash');
         if (rank > SHOWN) cls.push('pushed');
+        if (!r.score) cls.push('unranked');
+        const dot = onlineSet.has(r.name) ? '<i class="on" title="Playing now"></i>' : '';
         return '<li class="' + cls.join(' ') + '" data-key="' + esc(r.name) + '">' +
-          '<span class="rk">' + rank + '</span>' +
-          '<span class="nm">' + esc(r.name) + '</span>' +
-          '<span class="sc">' + scoreHtml(r.score) + '</span></li>';
+          '<span class="rk">' + (r.score ? rank : '&ndash;') + '</span>' +
+          '<span class="nm">' + dot + esc(r.name) + '</span>' +
+          '<span class="sc">' + (r.score ? scoreHtml(r.score) : '<span class="z">no run yet</span>') +
+          '</span></li>';
       }).join('');
     }
     animateMoves(before);
@@ -169,7 +181,7 @@
     const mine = me();
 
     if (run.active && run.score > 0) {
-      const above = rows.filter(function (r) { return r.score >= run.score && r.name !== mine; });
+      const above = rows.filter(function (r) { return r.score > 0 && r.score >= run.score && r.name !== mine; });
       const next = above[above.length - 1];
       const myBest = mine ? (rows.find(function (r) { return r.name === mine; }) || {}).score || 0 : 0;
       let html;
@@ -196,9 +208,9 @@
       return;
     }
     const idx = rows.findIndex(function (r) { return r.name === mine; });
-    if (idx === -1) {
-      el.you.innerHTML = '<span class="you-sub">' + esc(mine) + '</span>' +
-        '<span class="you-big">No run here yet</span>';
+    if (idx === -1 || !rows[idx].score) {
+      el.you.innerHTML = '<span class="you-sub">You\'re on the board &middot; ' + esc(mine) + '</span>' +
+        '<span class="you-big">Play a run to get ranked</span>';
     } else {
       el.you.innerHTML = '<span class="you-sub">Your best &middot; ' + esc(mine) + '</span>' +
         '<span class="you-big"><b>#' + (idx + 1) + '</b> &nbsp;' + nice(rows[idx].score) + '</span>';
@@ -211,6 +223,11 @@
     const items = feed.slice(0, FEED_SHOWN);
     el.feedWrap.hidden = !live || !items.length;
     el.feed.innerHTML = items.map(function (f) {
+      if (f.type === 'join') {
+        return '<li><span class="f-nm">' + esc(f.name) + '</span><i class="tag join">New</i>' +
+          '<span class="f-sc">joined</span><span class="f-where">New player on the board</span>' +
+          '<span class="f-at">' + ago(f.at) + '</span></li>';
+      }
       const tag = f.rank === 1 ? '<i class="tag gold">#1</i>'
         : f.pb ? '<i class="tag">PB</i>' : '';
       return '<li><span class="f-nm">' + esc(f.name) + '</span>' + tag +
@@ -242,21 +259,52 @@
     toastTimer = setTimeout(function () { el.toast.classList.remove('show'); }, 4200);
   }
 
+  function joinToast(f) {
+    if (!el.toast) return;
+    if (el.root && el.root.offsetParent !== null) return;
+    el.toast.innerHTML = '<b>' + esc(f.name) + '</b> ' +
+      (f.type === 'join' ? 'joined the leaderboard' : 'is playing') + '<span>Live board</span>';
+    el.toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.toast.classList.remove('show'); }, 3500);
+  }
+
   /* ---- the live stream --------------------------------------------------- */
 
   function connect(base) {
-    if (stream || !global.EventSource) return;
-    stream = new EventSource(base.replace(/\/$/, '') + '/api/live');
+    if (!global.EventSource) return;
+    streamBase = base;
+    const name = me();
+    if (stream && name === streamName) return;
+    if (stream) stream.close();
+    streamName = name;
+    stream = new EventSource(base.replace(/\/$/, '') + '/api/live' +
+      (name ? '?name=' + encodeURIComponent(name) : ''));
     stream.addEventListener('open', function () { setStatus(true); });
     stream.addEventListener('error', function () { setStatus(false); });   // retries by itself
     stream.addEventListener('hello', function (e) {
       const d = JSON.parse(e.data);
       feed = d.recent || [];
-      setOnline(d.online);
+      setOnline(d.online, d.players);
       setStatus(true);
       refresh();
     });
-    stream.addEventListener('online', function (e) { setOnline(JSON.parse(e.data).online); });
+    stream.addEventListener('online', function (e) {
+      const d = JSON.parse(e.data);
+      setOnline(d.online, d.players);
+      paint();
+    });
+    // someone signed in or made an account: put them on the board now
+    stream.addEventListener('player', function (e) {
+      const f = JSON.parse(e.data);
+      if (f.type === 'join') { feed.unshift(f); feed = feed.slice(0, 12); paintFeed(); }
+      if (f.name !== me()) {
+        flashName = f.name;
+        joinToast(f);
+      }
+      refresh();
+      if (global.Leaderboard && Leaderboard.isOpen()) Leaderboard.refresh();
+    });
     stream.addEventListener('score', function (e) {
       const f = JSON.parse(e.data);
       feed.unshift(f);
@@ -271,7 +319,8 @@
     });
   }
 
-  function setOnline(n) {
+  function setOnline(n, players) {
+    if (players) onlineSet = new Set(players);
     if (!el.online) return;
     n = Number(n) || 0;
     el.online.textContent = n + (n === 1 ? ' playing' : ' playing');
@@ -346,7 +395,12 @@
     },
 
     refresh: refresh,
-    repaint: paint
+    /** Sign-in changed (or might have): re-announce who is watching. */
+    repaint: function () {
+      if (streamBase && me() !== streamName) connect(streamBase);
+      refresh();
+      paint();
+    }
   };
 
   global.LiveBoard = LiveBoard;

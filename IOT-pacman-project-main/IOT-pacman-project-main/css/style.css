@@ -1128,3 +1128,18 @@ body { gap: 14px; }
   .live-pill.on .dot, .live-row.is-run, .live-row.enter, .live-row.flash, .live-feed li { animation: none; }
   .live-toast { transition: none; }
 }
+
+/* signed in but no run on this map yet */
+.live-row.unranked .nm { color: #b9c6c1; }
+.live-row.unranked .sc { font-size: 7px; text-transform: uppercase; }
+.live-row .nm .on {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: #5fd35f;
+  box-shadow: 0 0 6px rgba(95, 211, 95, 0.8);
+  vertical-align: 1px;
+}
+.live-feed .tag.join { background: #9fe07a; color: #10240a; }

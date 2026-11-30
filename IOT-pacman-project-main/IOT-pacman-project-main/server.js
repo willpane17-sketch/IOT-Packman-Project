@@ -151,7 +151,7 @@ function serveFile(req, res) {
 /* Server-Sent Events: every open game keeps one connection here and is told
    the moment a score lands, so the in-game board moves without polling. */
 
-const clients = new Set();
+const clients = new Map();                // response -> signed-in name, or null
 const recent = [];                         // the last few runs, newest first
 const RECENT_MAX = 12;
 
@@ -161,10 +161,17 @@ function push(res, event, payload) {
 }
 
 function broadcast(event, payload) {
-  clients.forEach(function (res) { push(res, event, payload); });
+  clients.forEach(function (_, res) { push(res, event, payload); });
 }
 
-function presence() { broadcast('online', { online: clients.size }); }
+/** Names of signed-in players with the game open right now. */
+function onlineNames() {
+  const set = new Set();
+  clients.forEach(function (name) { if (name) set.add(name); });
+  return Array.from(set);
+}
+
+function presence() { broadcast('online', { online: clients.size, players: onlineNames() }); }
 
 function openStream(req, res) {
   res.writeHead(200, {
@@ -175,15 +182,17 @@ function openStream(req, res) {
     'Access-Control-Allow-Origin': '*'
   });
   res.write('retry: 3000\n\n');
-  clients.add(res);
-  push(res, 'hello', { online: clients.size, recent: recent });
+  const who = new URL(req.url, 'http://x').searchParams.get('name');
+  const name = who && data.players[who] ? who : null;
+  clients.set(res, name);
+  push(res, 'hello', { online: clients.size, players: onlineNames(), recent: recent });
   presence();
   req.on('close', function () { clients.delete(res); presence(); });
 }
 
 // a comment line every 20s keeps idle connections open through proxies
 setInterval(function () {
-  clients.forEach(function (res) {
+  clients.forEach(function (_, res) {
     try { res.write(': ping\n\n'); } catch (e) { clients.delete(res); }
   });
 }, 20000).unref();
@@ -242,7 +251,10 @@ const server = http.createServer(function (req, res) {
         data.players[name] = { salt: salt, hash: h, best: {}, wins: 0, played: 0, created: Date.now() };
         save();
         console.log('new player:', name);
-        broadcast('player', { name: name });
+        const joined = { type: 'join', name: name, at: Date.now() };
+        recent.unshift(joined);
+        if (recent.length > RECENT_MAX) recent.length = RECENT_MAX;
+        broadcast('player', joined);
         send(res, 200, { ok: true });
       });
     }).catch(function () { send(res, 400, { ok: false, error: 'BAD REQUEST' }); });
@@ -263,6 +275,7 @@ const server = http.createServer(function (req, res) {
           return send(res, 200, { ok: false, error: 'NAME OR PASSCODE IS WRONG' });
         }
         clearFailures(ip);
+        broadcast('player', { type: 'signin', name: name, at: Date.now() });
         send(res, 200, { ok: true });
       });
     }).catch(function () { send(res, 400, { ok: false, error: 'BAD REQUEST' }); });

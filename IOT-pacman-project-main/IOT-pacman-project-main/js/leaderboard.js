@@ -103,16 +103,17 @@
   function paint(rows) {
     if (!el.list) return;
     const me = Accounts.current();
-    const live = rows.filter(function (r) { return r.score > 0; }).slice(0, SHOWN);
+    const live = rows.slice(0, SHOWN);
     if (!live.length) {
-      el.list.innerHTML = '<li class="empty">No scores yet &mdash; be the first</li>';
+      el.list.innerHTML = '<li class="empty">Nobody yet &mdash; sign in to join</li>';
       return;
     }
     el.list.innerHTML = live.map(function (r, i) {
       const mine = me && r.name === me.name ? ' class="me"' : '';
-      return '<li' + mine + '><span class="pos">' + (i + 1) +
+      return '<li' + mine + '><span class="pos">' + (r.score ? i + 1 : '-') +
         '</span><span class="nm">' + esc(r.name) +
-        '</span><span class="sc">' + String(r.score).padStart(6, '0') + '</span></li>';
+        '</span><span class="sc">' + (r.score ? String(r.score).padStart(6, '0') : '------') +
+        '</span></li>';
     }).join('');
   }
 
