@@ -463,6 +463,8 @@
     game.shiftTiles = [];
     game.boss = null;
     game.bossWarning = 0;
+    game.bossIntro = 0;
+    showBossCard(false);
     game.bonusRound = false;
     game.shieldGrace = 0;
     game.hitThisLevel = false;
@@ -2755,6 +2757,36 @@
   /* ================================================================== */
   const BOSS_EVERY = 4;               // every fourth board
 
+  /* The boss's own picture, plus blue (vulnerable) and white (hit) copies
+     made once it has loaded. */
+  const bossArt = { img: new Image(), blue: null, white: null };
+  bossArt.img.onload = function () {
+    function tint(color) {
+      const c = document.createElement('canvas');
+      c.width = bossArt.img.naturalWidth;
+      c.height = bossArt.img.naturalHeight;
+      const t = c.getContext('2d');
+      t.drawImage(bossArt.img, 0, 0);
+      t.globalCompositeOperation = 'source-atop';
+      t.fillStyle = color;
+      t.fillRect(0, 0, c.width, c.height);
+      return c;
+    }
+    bossArt.blue = tint('rgba(60, 150, 255, 0.55)');
+    bossArt.white = tint('rgba(255, 255, 255, 0.8)');
+  };
+  bossArt.img.src = 'assets/boss.webp';
+  const bossCard = document.getElementById('boss-card');
+
+  function showBossCard(on) {
+    if (!bossCard) return;
+    if (on) {
+      bossCard.hidden = true;
+      void bossCard.offsetWidth;          // restart the entrance animation
+    }
+    bossCard.hidden = !on;
+  }
+
   function isBossLevel(level) { return level % BOSS_EVERY === 0; }
 
   function spawnBoss() {
@@ -2767,7 +2799,10 @@
       stompTimer: 3.5,
       anim: 0
     };
-    FX.announce('BOSS INCOMING', 'HIT IT WHILE IT IS BLUE', '#ff5a5a', 2.4);
+    // the full picture fills the board for a moment, and play waits for it
+    game.bossIntro = bossCard ? 2.8 : 0;
+    if (bossCard) showBossCard(true);
+    else FX.announce('BOSS INCOMING', 'HIT IT WHILE IT IS BLUE', '#ff5a5a', 2.4);
     FX.flash('#ff5a5a', 0.4, 0.5);
     FX.shake(8, 0.7);
     Sound.bossWarn();
@@ -3160,15 +3195,23 @@
 
     const mode = b.hitFlash > 0 && Math.floor(b.hitFlash * 20) % 2 === 0
       ? 'flash' : (vulnerable ? 'fright' : 'normal');
-    Sprites.drawGhost(ctx, b.x, b.y + bob, size, '#b3241a',
-      Math.floor(b.anim * 8) % 2, mode, b.dir, currentMap().skin);
-
-    // crown, so it reads as the boss and not just a big enemy
-    ctx.fillStyle = '#ffd447';
-    const cw = size * 0.5;
-    ctx.fillRect(b.x - cw / 2, b.y - size * 0.62 + bob, cw, size * 0.1);
-    for (let i = 0; i < 3; i++) {
-      ctx.fillRect(b.x - cw / 2 + i * (cw / 2.4), b.y - size * 0.74 + bob, cw / 5, size * 0.14);
+    const img = bossArt.img;
+    if (img.complete && img.naturalWidth) {
+      const art = mode === 'flash' ? (bossArt.white || img) : mode === 'fright' ? (bossArt.blue || img) : img;
+      const h = size * 1.45;
+      const w = h * img.naturalWidth / img.naturalHeight;
+      // a little waddle as he walks
+      const tilt = Math.sin(b.anim * 6) * 0.05;
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.translate(b.x, b.y + bob + size * 0.5);
+      ctx.rotate(tilt);
+      if (b.dir === 'left') ctx.scale(-1, 1);       // face the way he is going
+      ctx.drawImage(art, -w / 2, -h, w, h);
+      ctx.restore();
+    } else {
+      Sprites.drawGhost(ctx, b.x, b.y + bob, size, '#b3241a',
+        Math.floor(b.anim * 8) % 2, mode, b.dir, currentMap().skin);
     }
 
     // health pips
@@ -3500,6 +3543,11 @@
         break;
 
       case STATE.PLAY:
+        if (game.bossIntro > 0) {             // the boss is making an entrance
+          game.bossIntro -= dt;
+          if (game.bossIntro <= 0) showBossCard(false);
+          break;
+        }
         if (game.shieldGrace > 0) game.shieldGrace -= dt;
         if (game.newHighTimer > 0) game.newHighTimer -= dt;
         if (game.munchTimer > 0) game.munchTimer -= dt;
