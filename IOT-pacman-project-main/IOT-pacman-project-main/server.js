@@ -418,6 +418,34 @@ const server = http.createServer(function (req, res) {
     return;
   }
 
+  // set a new passcode, proving it is yours with the current one
+  if (url === '/api/passcode' && req.method === 'POST') {
+    if (throttled(ip)) { send(res, 429, { ok: false, error: 'TOO MANY TRIES - WAIT A MINUTE' }); return; }
+    readBody(req).then(function (b) {
+      const name = String(b.name || '').trim();
+      const pass = String(b.pass || '');
+      const next = String(b.next || '');
+      const p = data.players[name];
+      if (next.length < PASS_MIN) return send(res, 200, { ok: false, error: 'PASSCODE NEEDS AT LEAST 4 CHARACTERS' });
+      const salt = p ? p.salt : crypto.randomBytes(16).toString('hex');
+      hash(pass, salt).then(function (h) {
+        if (!p || !sameHash(h, p.hash)) {
+          noteFailure(ip);
+          return send(res, 200, { ok: false, error: 'NAME OR PASSCODE IS WRONG' });
+        }
+        clearFailures(ip);
+        const fresh = crypto.randomBytes(16).toString('hex');
+        return hash(next, fresh).then(function (h2) {
+          p.salt = fresh;
+          p.hash = h2;
+          save();
+          send(res, 200, { ok: true });
+        });
+      });
+    }).catch(function () { send(res, 400, { ok: false, error: 'BAD REQUEST' }); });
+    return;
+  }
+
   if (url === '/api/run' && req.method === 'POST') {
     readBody(req).then(function (b) {
       const name = String(b.name || '').trim();

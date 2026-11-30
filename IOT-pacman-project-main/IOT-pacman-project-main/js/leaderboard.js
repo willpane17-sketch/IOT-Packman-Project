@@ -258,6 +258,30 @@
     }).catch(function () { return true; });
   }
 
+  /**
+   * Sign in. If that fails but this browser joined with that name (so it
+   * holds the name's hidden key), the typed passcode becomes the name's
+   * passcode from now on, and the player is signed in with it.
+   */
+  function signInOrClaim(name, pass) {
+    name = String(name || '').trim();
+    return Accounts.signIn(name, pass).then(function (r) {
+      const key = quickKeys()[name];
+      if (r.ok || !key || !backendBase || String(pass).length < 4) return r;
+      return fetch(backendBase.replace(/\/$/, '') + '/api/passcode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name, pass: key, next: pass })
+      }).then(function (x) { return x.json(); }).then(function (c) {
+        if (!c.ok) return r;
+        const all = quickKeys();
+        delete all[name];                 // it has a real passcode now
+        try { localStorage.setItem(QUICK, JSON.stringify(all)); } catch (e) { /* */ }
+        return Accounts.signIn(name, pass);
+      }).catch(function () { return r; });
+    });
+  }
+
   const Leaderboard = {
     /** Wire up the overlay. `ready` runs once the player is through it. */
     init: function (ready) {
@@ -290,7 +314,7 @@
         el.form.addEventListener('submit', function (e) {
           e.preventDefault();
           if (busy) return;
-          handle(Accounts.signIn(el.name.value, el.pass.value));
+          handle(signInOrClaim(el.name.value, el.pass.value));
         });
       }
       if (el.signUp) {
