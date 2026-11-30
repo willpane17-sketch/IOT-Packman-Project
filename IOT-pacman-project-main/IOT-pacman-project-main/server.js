@@ -226,13 +226,14 @@ function readBody(req) {
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg',
-  '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.json': 'application/json',
+  '.svg': 'image/svg+xml', '.webp': 'image/webp', '.ttf': 'font/ttf', '.json': 'application/json',
   '.ico': 'image/x-icon', '.md': 'text/plain; charset=utf-8'
 };
 
 function serveFile(req, res) {
   let rel = decodeURIComponent((req.url.split('?')[0] || '/'));
   if (rel === '/') rel = '/index.html';
+  if (rel === '/showcase' || rel === '/showcase/') rel = '/showcase.html';
   const full = path.join(ROOT, path.normalize(rel));
   // never serve outside the game folder, and never the score file
   if (!full.startsWith(ROOT + path.sep) || path.basename(full) === 'leaderboard.json') {

@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Burger Munch: the arcade maze with a live leaderboard</title>
+<meta name="description" content="Burger Munch is a Pac-Man style arcade game set in four Fortnite maps, with forensics questions, live runs and a leaderboard everyone shares.">
+<link rel="icon" href="assets/icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+  @font-face {
+    font-family: "Press Start 2P";
+    src: url("fonts/PressStart2P.ttf") format("truetype");
+    font-display: swap;
+  }
+
+  :root {
+    --asphalt: #26282d;
+    --kerb: #1b1d21;
+    --grass: #47762f;
+    --grass-dark: #2f5220;
+    --gold: #ffd447;
+    --cyan: #7ef0ff;
+    --tomato: #e8412f;
+    --paper: #f3f6ef;
+    --ink-soft: #c9d3cc;
+    --pixel: "Press Start 2P", monospace;
+    --body: "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --measure: 64ch;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--asphalt);
+    color: var(--paper);
+    font-family: var(--body);
+    font-size: 1.125rem;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  img { max-width: 100%; display: block; }
+  a { color: var(--gold); }
+  a:focus-visible, button:focus-visible { outline: 3px solid var(--cyan); outline-offset: 3px; }
+
+  .wrap { width: min(1160px, 100% - 40px); margin-inline: auto; }
+
+  h1, h2 { font-family: var(--pixel); font-weight: 400; line-height: 1.35; margin: 0; }
+  h2 { font-size: clamp(1.15rem, 2.4vw, 1.6rem); color: var(--gold); text-shadow: 3px 3px 0 #000; }
+  h3 { font-size: 1.2rem; margin: 0 0 .35rem; }
+  p { margin: 0 0 1rem; max-width: var(--measure); }
+
+  /* ---- buttons, the game's own chunky gold ---------------------------- */
+  .btn {
+    display: inline-block;
+    font-family: var(--pixel);
+    font-size: .8rem;
+    line-height: 1.5;
+    text-align: center;
+    padding: .8rem 1.4rem;
+    border-radius: 8px;
+    text-decoration: none;
+    color: #241700;
+    background: linear-gradient(180deg, #ffe07a, #f0a92c);
+    border: 2px solid #7a4c05;
+    box-shadow: 0 5px 0 #6b3f04;
+    transition: transform 90ms ease-out, box-shadow 90ms ease-out;
+  }
+  .btn:hover { transform: translateY(-1px); box-shadow: 0 6px 0 #6b3f04; }
+  .btn:active { transform: translateY(3px); box-shadow: 0 2px 0 #6b3f04; }
+  .btn.quiet {
+    color: var(--paper);
+    background: transparent;
+    border-color: rgba(255, 255, 255, .35);
+    box-shadow: 0 5px 0 rgba(0, 0, 0, .45);
+  }
+
+  /* ==== HERO: the road ================================================= */
+  .hero {
+    position: relative;
+    padding: 64px 0 0;
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse at 80% 0%, rgba(255, 212, 71, .08), transparent 55%),
+      var(--asphalt);
+  }
+  .hero-grid {
+    display: grid;
+    grid-template-columns: 1.15fr .85fr;
+    gap: 48px;
+    align-items: start;
+  }
+  .hero h1 {
+    font-size: clamp(2.2rem, 6.2vw, 4.4rem);
+    color: var(--gold);
+    letter-spacing: -1px;
+    text-shadow: 5px 5px 0 #000, 0 0 40px rgba(255, 212, 71, .25);
+  }
+  .lede { font-size: 1.3rem; color: var(--ink-soft); margin-top: 1.6rem; max-width: 34ch; }
+  .lede strong { color: var(--paper); }
+  .actions { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 2rem; }
+
+  /* the strip of road the burger eats its way along */
+  .road {
+    position: relative;
+    height: 120px;
+    margin-top: 56px;
+    background: #2c2f35;
+    border-top: 6px solid var(--kerb);
+    border-bottom: 6px solid var(--kerb);
+  }
+  .road::before {                       /* the dashed centre line */
+    content: "";
+    position: absolute;
+    left: 0; right: 0; top: 50%;
+    height: 4px;
+    margin-top: -2px;
+    background: repeating-linear-gradient(90deg, rgba(255, 212, 71, .55) 0 34px, transparent 34px 70px);
+    opacity: .35;
+  }
+  .pellets { position: absolute; inset: 0; }
+  .pellet {
+    position: absolute;
+    top: 50%;
+    width: 12px; height: 14px;
+    margin-top: -7px;
+    image-rendering: pixelated;
+  }
+  .pellet.big { width: 22px; height: 26px; margin-top: -13px; }
+  .burger {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    width: 64px; height: 64px;
+    margin-top: -32px;
+    image-rendering: pixelated;
+    transform: translateX(var(--x, -80px));
+  }
+  .burger .shut { display: none; }
+  .burger.chomp .open { display: none; }
+  .burger.chomp .shut { display: block; }
+
+  /* ---- live scoreboard, the attract screen ---------------------------- */
+  .attract {
+    background: rgba(8, 16, 12, .9);
+    border: 3px solid rgba(255, 255, 255, .14);
+    border-radius: 14px;
+    padding: 22px 22px 18px;
+    box-shadow: 0 10px 0 rgba(0, 0, 0, .4), 0 24px 50px rgba(0, 0, 0, .45);
+  }
+  .attract-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .attract-head h2 { font-size: .95rem; color: var(--paper); text-shadow: 2px 2px 0 #000; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: .8rem; font-weight: 700;
+    padding: 3px 10px;
+    border-radius: 999px;
+    color: #9aa7a2;
+    border: 1px solid rgba(255, 255, 255, .2);
+  }
+  .pill i { width: 8px; height: 8px; border-radius: 50%; background: #6c7773; }
+  .pill.on { color: #ff8a80; border-color: rgba(255, 90, 80, .5); }
+  .pill.on i { background: #ff4d42; animation: beat 1.6s ease-out infinite; }
+  @keyframes beat {
+    0% { box-shadow: 0 0 0 0 rgba(255, 77, 66, .6); }
+    70%, 100% { box-shadow: 0 0 0 8px rgba(255, 77, 66, 0); }
+  }
+
+  .record {
+    margin: 18px 0 14px;
+    padding: 14px 16px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 212, 71, .5);
+    background: linear-gradient(135deg, rgba(255, 212, 71, .16), rgba(255, 212, 71, .03));
+  }
+  .record small { display: block; color: var(--gold); font-size: .85rem; }
+  .record b { display: block; font-family: var(--pixel); font-weight: 400; font-size: 1.5rem; color: var(--gold); margin: 8px 0 4px; }
+  .record span { color: var(--ink-soft); font-size: .95rem; }
+
+  .scores { list-style: none; margin: 0; padding: 0; }
+  .scores li {
+    display: grid;
+    grid-template-columns: 2.2rem 1fr auto;
+    align-items: center;
+    padding: 8px 4px;
+    font-family: var(--pixel);
+    font-size: .72rem;
+    border-bottom: 1px dashed rgba(255, 255, 255, .1);
+  }
+  .scores li:last-child { border-bottom: 0; }
+  .scores .rk { color: #7f8f8a; }
+  .scores li:nth-child(1) .rk { color: var(--gold); }
+  .scores .sc { color: var(--cyan); }
+  .scores .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 10px; }
+  .scores .empty { display: block; font-family: var(--body); font-size: 1rem; color: var(--ink-soft); }
+
+  .now { margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .1); font-size: .95rem; color: var(--ink-soft); }
+  .now ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+  .now li { display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px; border-radius: 8px; background: rgba(255, 77, 66, .1); border: 1px solid rgba(255, 77, 66, .3); color: var(--paper); }
+  .now li b { font-family: var(--pixel); font-weight: 400; font-size: .7rem; color: var(--gold); align-self: center; }
+  .attract-foot { margin-top: 14px; font-size: .9rem; color: #8a9a95; }
+
+  /* ==== GRASS SECTIONS ================================================= */
+  .grass {
+    background:
+      linear-gradient(160deg, rgba(0, 0, 0, .0), rgba(0, 0, 0, .18)),
+      var(--grass);
+    color: #fff;
+  }
+  .grass p { color: #eaf3e2; }
+  section { padding: 96px 0; }
+  .section-intro { margin-bottom: 44px; }
+  .section-intro p { margin-top: 1rem; font-size: 1.2rem; }
+
+  /* screenshots */
+  .shots {
+    display: grid;
+    grid-template-columns: 1.6fr 1fr;
+    gap: 28px;
+    align-items: start;
+  }
+  figure { margin: 0; }
+  .frame {
+    padding: 10px;
+    border-radius: 14px;
+    background: rgba(6, 10, 8, .85);
+    border: 3px solid rgba(255, 255, 255, .16);
+    box-shadow: 0 12px 0 rgba(0, 0, 0, .3), 0 24px 44px rgba(0, 0, 0, .35);
+  }
+  .frame img { border-radius: 6px; }
+  figcaption { margin-top: 14px; font-size: 1rem; color: #e1ecd8; max-width: 52ch; }
+  .shots-side { display: grid; gap: 28px; }
+
+  /* maps table */
+  .maps {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 1rem;
+  }
+  .maps th, .maps td { text-align: left; padding: 14px 16px; vertical-align: top; }
+  .maps thead th { font-family: var(--pixel); font-weight: 400; font-size: .72rem; line-height: 1.5; color: var(--gold); border-bottom: 3px solid var(--gold); }
+  .maps tbody th { font-weight: 700; color: var(--ink-soft); width: 16%; }
+  .maps tbody tr { border-bottom: 1px solid rgba(255, 255, 255, .1); }
+  .table-scroll { overflow-x: auto; border-radius: 12px; background: rgba(0, 0, 0, .22); padding: 6px; }
+
+  /* run features: an uneven list, not a card grid */
+  .features {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 34px 56px;
+    margin: 0;
+  }
+  .features div { border-left: 4px solid var(--c, var(--gold)); padding-left: 18px; }
+  .features dt { font-weight: 700; font-size: 1.2rem; margin-bottom: .3rem; }
+  .features dd { margin: 0; color: var(--ink-soft); max-width: 46ch; }
+
+  /* forensics callout, the one place we shout */
+  .quiz {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 40px;
+    align-items: center;
+    margin-top: 72px;
+    padding: 36px 40px;
+    border-radius: 16px;
+    background: #0c1a24;
+    border: 3px solid var(--cyan);
+    box-shadow: 0 10px 0 rgba(0, 0, 0, .35);
+  }
+  .quiz .big {
+    font-family: var(--pixel);
+    font-size: clamp(3.4rem, 9vw, 6rem);
+    line-height: 1;
+    color: var(--cyan);
+    text-shadow: 5px 5px 0 #000;
+  }
+  .quiz p { color: var(--ink-soft); margin-bottom: .6rem; }
+  .quiz h3 { font-size: 1.4rem; }
+
+  /* how the live board works: a real sequence, so it is numbered */
+  .steps {
+    list-style: none;
+    counter-reset: step;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0;
+    position: relative;
+  }
+  .steps li {
+    counter-increment: step;
+    position: relative;
+    padding: 64px 22px 0 0;
+  }
+  .steps li::before {
+    content: counter(step);
+    position: absolute;
+    top: 0; left: 0;
+    width: 44px; height: 44px;
+    display: grid; place-items: center;
+    font-family: var(--pixel);
+    font-size: .9rem;
+    color: #241700;
+    background: var(--gold);
+    border-radius: 50%;
+    box-shadow: 0 4px 0 #6b3f04;
+    z-index: 1;
+  }
+  .steps li::after {                    /* the pellet trail between steps */
+    content: "";
+    position: absolute;
+    top: 19px; left: 52px; right: 8px;
+    height: 6px;
+    background: radial-gradient(circle, var(--cyan) 2.5px, transparent 3px) 0 0 / 18px 6px repeat-x;
+    opacity: .7;
+  }
+  .steps li:last-child::after { display: none; }
+  .steps p { color: var(--ink-soft); font-size: 1rem; }
+  .steps code { font-size: .9em; color: var(--cyan); }
+
+  .board-shot { display: grid; grid-template-columns: 1fr 300px; gap: 56px; align-items: center; margin-top: 72px; }
+  .board-shot .frame { max-width: 300px; }
+
+  /* built with */
+  .stack {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 28px 40px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .stack li { padding-top: 16px; border-top: 2px solid rgba(255, 255, 255, .15); }
+  .stack b { display: block; font-size: 1.1rem; margin-bottom: .25rem; }
+  .stack span { color: var(--ink-soft); font-size: 1rem; }
+
+  /* end */
+  .finale { text-align: center; padding: 110px 0 120px; }
+  .finale h2 { font-size: clamp(1.4rem, 3.6vw, 2.4rem); }
+  .finale p { margin: 1.2rem auto 2rem; color: #eaf3e2; }
+  footer { padding: 28px 0 40px; background: var(--kerb); color: #8a9a95; font-size: .95rem; }
+  footer .wrap { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+  footer a { color: var(--ink-soft); }
+
+  /* ---- small screens --------------------------------------------------- */
+  @media (max-width: 900px) {
+    .hero-grid, .shots, .board-shot, .quiz { grid-template-columns: 1fr; }
+    .board-shot .frame { margin-inline: auto; }
+    .steps { grid-template-columns: 1fr 1fr; row-gap: 40px; }
+    .steps li:nth-child(2)::after { display: none; }
+    .stack { grid-template-columns: 1fr 1fr; }
+    .quiz { padding: 28px 24px; gap: 18px; }
+  }
+  @media (max-width: 600px) {
+    body { font-size: 1.05rem; }
+    section { padding: 72px 0; }
+    .features, .steps, .stack { grid-template-columns: 1fr; }
+    .steps li::after { display: none; }
+    .road { height: 96px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    .pill.on i { animation: none; }
+    .btn { transition: none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <h1>Burger<br>Munch</h1>
+      <p class="lede">The classic arcade maze, rebuilt as a pixel burger dodging Fortnite characters across four maps, with <strong>a leaderboard everyone on the link shares live</strong>.</p>
+      <div class="actions">
+        <a class="btn" href="./">Play now</a>
+        <a class="btn quiet" href="#how">How the live board works</a>
+      </div>
+    </div>
+
+    <aside class="attract" aria-labelledby="hs-title">
+      <div class="attract-head">
+        <h2 id="hs-title">High scores</h2>
+        <span class="pill" id="pill"><i></i><span id="pill-text">Connecting</span></span>
+      </div>
+      <div class="record" id="record" hidden>
+        <small>All-time best</small>
+        <b id="rec-score">0</b>
+        <span id="rec-who"></span>
+      </div>
+      <ol class="scores" id="scores">
+        <li><span class="empty">Loading the board…</span></li>
+      </ol>
+      <div class="now" id="now" hidden>
+        <span id="now-title">Playing right now</span>
+        <ul id="now-list"></ul>
+      </div>
+      <p class="attract-foot" id="foot">Scores straight from the game's server.</p>
+    </aside>
+  </div>
+
+  <div class="road" aria-hidden="true">
+    <div class="pellets" id="pellets"></div>
+    <svg class="burger" id="burger" viewBox="0 0 16 16" shape-rendering="crispEdges">
+      <g class="open">
+        <path fill="#e9a43a" d="M5 1h6v1H5zM3 2h10v1H3zM2 3h12v1H2zM2 4h8v1H2z"/>
+        <path fill="#fff3c4" d="M5 2h1v1H5zM9 2h1v1H9zM7 3h1v1H7zM11 3h1v1h-1z"/>
+        <path fill="#7ee07a" d="M1 5h9v1H1z"/>
+        <path fill="#ffd447" d="M1 6h8v1H1z"/>
+        <path fill="#6b3a1f" d="M1 7h7v2H1z"/>
+        <path fill="#e8412f" d="M2 9h7v1H2z"/>
+        <path fill="#d98d2f" d="M2 10h9v1H2zM2 11h11v1H2zM3 12h10v1H3zM5 13h6v1H5z"/>
+        <path fill="#111" d="M6 3h1v1H6z"/>
+      </g>
+      <g class="shut">
+        <path fill="#e9a43a" d="M5 2h6v1H5zM3 3h10v1H3zM2 4h12v1H2zM2 5h12v1H2z"/>
+        <path fill="#fff3c4" d="M5 3h1v1H5zM9 3h1v1H9zM7 4h1v1H7zM11 4h1v1h-1z"/>
+        <path fill="#7ee07a" d="M1 6h14v1H1z"/>
+        <path fill="#ffd447" d="M1 7h14v1H1z"/>
+        <path fill="#6b3a1f" d="M1 8h14v2H1z"/>
+        <path fill="#d98d2f" d="M2 10h12v1H2zM2 11h12v1H2zM3 12h10v1H3zM5 13h6v1H5z"/>
+        <path fill="#111" d="M6 4h1v1H6z"/>
+      </g>
+    </svg>
+  </div>
+</header>
+
+<main>
+  <section class="grass">
+    <div class="wrap">
+      <div class="section-intro">
+        <h2>What it looks like</h2>
+        <p>Everything you see is drawn by the game's own code as pixel art: the maze, the characters and the aerial map behind the board. There are no image files to download apart from the font.</p>
+      </div>
+      <div class="shots">
+        <figure>
+          <div class="frame"><img src="assets/showcase/gameplay.webp" width="880" height="900" alt="A run in progress on Tilted Towers: the burger in the maze, the score along the top, and the live leaderboard on the right showing two players mid-run" loading="lazy"></div>
+          <figcaption>A run on Tilted Towers. The panel on the right is the live leaderboard. Your own run slots into the table as you play, under everyone else who is playing right now.</figcaption>
+        </figure>
+        <div class="shots-side">
+          <figure>
+            <div class="frame"><img src="assets/showcase/menu.webp" width="570" height="900" alt="The title screen with the cast of characters, a map picker, three difficulty levels and a Play button" loading="lazy"></div>
+            <figcaption>Pick a map and a difficulty, then press Play.</figcaption>
+          </figure>
+          <figure>
+            <div class="frame"><img src="assets/showcase/join.webp" width="440" height="360" alt="A box asking 'What's your name?' with a button to join the board and play" loading="lazy"></div>
+            <figcaption>Open the link and type a name. You are on the board straight away, no passcode needed.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="section-intro">
+        <h2>Four maps, four ways to lose</h2>
+        <p>Every map uses the same 28 by 31 arcade grid, so the ghost house and the side tunnel are always where you expect. The walls, the floor, the enemy and the hazard all change.</p>
+      </div>
+      <div class="table-scroll">
+        <table class="maps">
+          <thead>
+            <tr><th scope="col"></th><th scope="col">Tilted Towers</th><th scope="col">Dusty Divot</th><th scope="col">Loot Lake</th><th scope="col">Pleasant Park</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Pick-ups</th><td>244</td><td>298</td><td>292</td><td>296</td></tr>
+            <tr><th scope="row">Walls</th><td>Concrete towers</td><td>Banks of earth</td><td>Timber jetties</td><td>Houses and hedges</td></tr>
+            <tr><th scope="row">In the middle</th><td>The ghost house</td><td>The research site</td><td>The house on the water</td><td>The football pitch</td></tr>
+            <tr><th scope="row">Chasing you</th><td>Tomato Head</td><td>Raven</td><td>Jonesy</td><td>Cuddle Team Leader</td></tr>
+            <tr><th scope="row">Hazard</th><td>None</td><td>Dust slows you down</td><td>The shallows drag you</td><td>Hedges hide quicker enemies</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="grass">
+    <div class="wrap">
+      <div class="section-intro">
+        <h2>More than the arcade rules</h2>
+        <p>The four enemies follow the original arcade personalities: one chases you, one cuts you off, one works with the first, and one gets scared up close. A run then adds:</p>
+      </div>
+      <dl class="features">
+        <div style="--c:#ffd447"><dt>Combos</dt><dd>Eat pick-ups without stopping to build a chain. Every ten raises the multiplier, up to eight times. Getting caught breaks it.</dd></div>
+        <div style="--c:#ff5a5a"><dt>Bosses</dt><dd>Every fourth board brings a crowned enemy with three hit points. You can only hurt it while a chug jug is running.</dd></div>
+        <div style="--c:#c6a6ff"><dt>Secret vaults</dt><dd>Two hidden rooms per board, behind walls only the burger can pass through. Worth 2,500 points and an achievement.</dd></div>
+        <div style="--c:#7ef0ff"><dt>Random events</dt><dd>Double score, faster enemies, low light, a maze that opens new passages and more, each announced across the screen.</dd></div>
+        <div style="--c:#7ee07a"><dt>Bonus rounds</dt><dd>Every third board the enemies leave and you have 22 seconds to sweep up as much as you can.</dd></div>
+        <div style="--c:#f2a03c"><dt>Three difficulties</dt><dd>Easy gives you five lives. On Extreme you get one, and the enemies are faster than you are.</dd></div>
+      </dl>
+
+      <div class="quiz">
+        <div class="big" aria-hidden="true">45</div>
+        <div>
+          <h3>Power-ups are earned by answering forensics questions</h3>
+          <p>Every 20 seconds the game pauses and asks a digital forensics question: chain of custody, hashing, order of volatility, imaging, and UK law such as the Computer Misuse Act 1990 and PACE 1984.</p>
+          <p>Get it right for 400 points and a power-up like a speed boost or a shield. Get it wrong and you carry a short setback, and the game shows you the right answer.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <div class="section-intro">
+        <h2>How the live board works</h2>
+        <p>The game and the leaderboard are served together from one small Node.js server, so anyone with the link is on the same board.</p>
+      </div>
+      <ol class="steps">
+        <li><h3>You open the link</h3><p>The game asks for a name and makes your account in the background, with a random key saved in your browser instead of a password.</p></li>
+        <li><h3>You play</h3><p>About once a second your game sends your score, map, level and lives to the server at <code>/api/run</code>.</p></li>
+        <li><h3>Everyone sees it</h3><p>The server pushes each update to every open game through one long-lived connection (Server-Sent Events), so nobody refreshes.</p></li>
+        <li><h3>It's saved</h3><p>When a run ends, your best for that map and difficulty is kept, and a copy of the board is stored on GitHub so a server restart never loses it.</p></li>
+      </ol>
+
+      <div class="board-shot">
+        <div>
+          <h3>What the panel shows</h3>
+          <p>The all-time best score on any map, who is playing right now with their score ticking up, every player ranked for the map and difficulty you have picked, and how far you are from the next place up while you play.</p>
+          <p>On a phone the panel folds away, and a short pop-up tells you when someone joins, starts a run or sets a score.</p>
+        </div>
+        <div class="frame"><img src="assets/showcase/board.webp" width="288" height="618" alt="The live leaderboard panel: all-time best, two players mid-run, and the ranked table" loading="lazy"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="grass">
+    <div class="wrap">
+      <div class="section-intro">
+        <h2>Built with</h2>
+      </div>
+      <ul class="stack">
+        <li><b>Plain HTML, CSS and JavaScript</b><span>No framework and no build step. Every sprite is drawn in code when the game loads.</span></li>
+        <li><b>Node.js server with no packages</b><span>Serves the game, keeps accounts with salted, hashed passcodes and streams live updates.</span></li>
+        <li><b>Render</b><span>Hosts the server, and redeploys by itself every time the code changes on GitHub.</span></li>
+        <li><b>GitHub</b><span>Holds the code, and a copy of the leaderboard so it survives restarts.</span></li>
+        <li><b>Electron</b><span>Packs the same game into a desktop app for Windows, macOS and Linux.</span></li>
+        <li><b>Gamepad support</b><span>Plug in a controller or arcade stick and it works, alongside keyboard, swipe and an on-screen pad.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="finale">
+    <div class="wrap">
+      <h2>Your name could be at the top</h2>
+      <p>It runs in any browser, on a laptop or a phone. Type a name and you are on the board.</p>
+      <a class="btn" href="./">Play now</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Burger Munch, made for a BTEC Level 3 IT project. A fan-made game, not affiliated with Epic Games.</span>
+    <a href="https://github.com/willpane17-sketch/IOT-Packman-Project">Source code on GitHub</a>
+  </div>
+</footer>
+
+<script>
+(function () {
+  'use strict';
+
+  var MAPS = { tilted: 'Tilted Towers', divot: 'Dusty Divot', lake: 'Loot Lake', park: 'Pleasant Park' };
+  function mapName(k) { return MAPS[k] || k || ''; }
+  function modeName(k) { return k ? k.charAt(0).toUpperCase() + k.slice(1) : ''; }
+  function nice(n) { return Math.round(n || 0).toLocaleString('en-GB'); }
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  var reduced = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* ---- the burger eats its way along the road, once ------------------- */
+  var road = document.querySelector('.road');
+  var pelletsEl = document.getElementById('pellets');
+  var burger = document.getElementById('burger');
+  var SHIELD = '<svg viewBox="0 0 6 7" shape-rendering="crispEdges"><path fill="#7ef0ff" d="M1 0h4v1H1zM0 1h6v4H0zM1 5h4v1H1zM2 6h2v1H2z"/><path fill="#e8fdff" d="M1 1h2v1H1zM1 2h1v1H1z"/><path fill="#2b86c9" d="M4 3h1v2H4zM3 5h1v1H3z"/></svg>';
+  var pellets = [];
+
+  function layPellets() {
+    pelletsEl.innerHTML = '';
+    pellets = [];
+    var w = road.clientWidth;
+    var gap = w < 600 ? 44 : 56;
+    for (var x = 90, i = 0; x < w - 30; x += gap, i++) {
+      var p = document.createElement('div');
+      p.className = 'pellet' + (i % 9 === 4 ? ' big' : '');
+      p.style.left = x + 'px';
+      p.innerHTML = SHIELD;
+      pelletsEl.appendChild(p);
+      pellets.push({ el: p, x: x });
+    }
+  }
+
+  function run() {
+    layPellets();
+    var end = road.clientWidth - 96;                  // it parks at the far end, full
+    if (reduced) {
+      burger.style.setProperty('--x', (road.clientWidth - 96) + 'px');
+      pellets.forEach(function (p) { p.el.style.visibility = 'hidden'; });
+      return;
+    }
+    var t0 = null;
+    var speed = 260;                                  // px per second, like the game
+    (function step(t) {
+      if (t0 === null) t0 = t;
+      var x = -80 + (t - t0) / 1000 * speed;
+      burger.style.setProperty('--x', x + 'px');
+      burger.classList.toggle('chomp', Math.floor((t - t0) / 110) % 2 === 1);
+      pellets.forEach(function (p) {
+        if (p.x < x + 44) p.el.style.visibility = 'hidden';
+      });
+      if (x < end) requestAnimationFrame(step);
+      else { burger.style.setProperty('--x', end + 'px'); burger.classList.remove('chomp'); }
+    })(performance.now());
+  }
+
+  // start when the road scrolls into view (it usually already is)
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (e) {
+      if (e[0].isIntersecting) { io.disconnect(); setTimeout(run, 350); }
+    });
+    io.observe(road);
+  } else { run(); }
+
+  /* ---- live scores from the game's own server ------------------------- */
+  var el = {
+    pill: document.getElementById('pill'), pillText: document.getElementById('pill-text'),
+    record: document.getElementById('record'), recScore: document.getElementById('rec-score'),
+    recWho: document.getElementById('rec-who'), scores: document.getElementById('scores'),
+    now: document.getElementById('now'), nowList: document.getElementById('now-list'),
+    nowTitle: document.getElementById('now-title'), foot: document.getElementById('foot')
+  };
+  var runs = {};
+
+  function status(on, text) {
+    el.pill.classList.toggle('on', on);
+    el.pillText.textContent = text;
+  }
+
+  function load() {
+    return fetch('api/leaderboard').then(function (r) { return r.json(); }).then(function (d) {
+      if (!d || !d.ok) throw new Error('no board');
+      var ranked = (d.rows || []).filter(function (r) { return r.score > 0; }).slice(0, 5);
+      if (d.record) {
+        el.record.hidden = false;
+        el.recScore.textContent = nice(d.record.score);
+        el.recWho.textContent = d.record.name + ' on ' + mapName(d.record.map) + ', ' + modeName(d.record.mode);
+      } else {
+        el.record.hidden = true;
+      }
+      el.scores.innerHTML = ranked.length ? ranked.map(function (r, i) {
+        return '<li><span class="rk">' + (i + 1) + '</span><span class="nm">' + esc(r.name) +
+          '</span><span class="sc">' + nice(r.score) + '</span></li>';
+      }).join('') : '<li><span class="empty">No scores yet. Be the first on the board.</span></li>';
+      var n = d.players || 0;
+      el.foot.textContent = n ? n + (n === 1 ? ' player has' : ' players have') + ' joined so far. Best score on any map and difficulty.'
+        : 'Nobody has joined yet.';
+    });
+  }
+
+  function paintRuns() {
+    var list = Object.keys(runs).map(function (k) { return runs[k]; })
+      .sort(function (a, b) { return b.score - a.score; });
+    el.now.hidden = !list.length;
+    el.nowTitle.textContent = list.length === 1 ? 'Playing right now' : list.length + ' playing right now';
+    el.nowList.innerHTML = list.slice(0, 4).map(function (r) {
+      return '<li><span>' + esc(r.name) + ' on ' + esc(mapName(r.map)) + '</span><b>' + nice(r.score) + '</b></li>';
+    }).join('');
+  }
+
+  load().then(function () {
+    if (!window.EventSource) { status(false, 'Updated on load'); return; }
+    var es = new EventSource('api/live');
+    es.addEventListener('open', function () { status(true, 'Live'); });
+    es.addEventListener('error', function () { status(false, 'Reconnecting'); });
+    es.addEventListener('hello', function (e) {
+      var d = JSON.parse(e.data);
+      runs = {};
+      (d.runs || []).forEach(function (r) { runs[r.name] = r; });
+      paintRuns();
+      status(true, 'Live');
+    });
+    es.addEventListener('run', function (e) {
+      var r = JSON.parse(e.data);
+      if (r.ended) delete runs[r.name]; else runs[r.name] = r;
+      paintRuns();
+    });
+    es.addEventListener('score', function () { load(); });
+    es.addEventListener('player', function () { load(); });
+  }).catch(function () {
+    status(false, 'Offline');
+    el.scores.innerHTML = '<li><span class="empty">Open this page from the game\'s link to see live scores.</span></li>';
+    el.foot.textContent = '';
+  });
+})();
+</script>
+</body>
+</html>

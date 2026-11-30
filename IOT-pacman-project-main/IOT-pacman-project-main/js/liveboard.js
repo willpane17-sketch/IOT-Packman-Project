@@ -150,6 +150,8 @@
 
     const items = [];
     top.forEach(function (r, i) {
+      // mid-run, your NOW row already stands for you
+      if (showRun && mine && r.name === mine && !r.score) return;
       if (i === runAt) items.push({ run: true });
       items.push({ row: r, rank: i + 1 });
     });
