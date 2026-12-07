@@ -2787,7 +2787,11 @@
     bossCard.hidden = !on;
   }
 
-  function isBossLevel(level) { return level % BOSS_EVERY === 0; }
+  function isBossLevel(level) {
+    // Extreme is only three boards long, so its last board is a boss fight
+    if (diff().key === 'extreme' && level === diff().levels) return true;
+    return level % BOSS_EVERY === 0;
+  }
 
   function spawnBoss() {
     game.boss = {
