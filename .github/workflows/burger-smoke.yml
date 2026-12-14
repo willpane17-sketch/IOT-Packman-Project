@@ -61,7 +61,7 @@ jobs:
           let start=async id=>{let a=await ev(()=>[__game.game.score,__game.game.lives,document.querySelector('#level').textContent,document.querySelector('#map-title').textContent,__game.game.difficulty]);await p.waitForFunction(()=>__game.game.state===__game.STATE.PLAY,null,{timeout:15000});out(id,a.join().toLowerCase()===(id===13?'0,3,1/8,pleasant park,hard':'0,5,1/5,tilted towers,easy'),a.join(' · ')+'; play started')}
           await start(13)
           await p.reload();await p.waitForFunction(()=>window.__game);if(await p.isVisible('#join-guest'))await click('join-guest')
-          await key('1');await key('Enter');await start(14)
+          await key('ArrowRight');await key('1');await key('Enter');await start(14)
           await p.waitForFunction(()=>__game.game.score>0)
           for(let i of [73,74,80]){
           let toggle=()=>i===74?click('pause-btn'):key('p')
@@ -116,7 +116,7 @@ jobs:
           check(43,h.some(e=>e.frightened),'Frightened '+h.filter(e=>e.frightened).length+' of '+h.length)
           let e=h.find(e=>e.frightened);if(e){e.x=b.x;e.y=b.y;hit();check(44,g.score===450&&g.lives===5&&e.state==='eaten','Total '+g.score+', lives '+g.lives+', enemy '+e.state);hit();let states=new Set();repeat(900,dt=>{updateGhost(e,dt);states.add(e.state)});check(45,g.score===450&&states.has('entering')&&e.state!=='eaten','Score '+g.score+'; '+[...states])}
           run();tile(T.POWER);tile();let first=g.score-50;g.combo=0;g.comboMult=1;g.munchTimer=0;tile();check(41,first===20&&g.score===80,'Active +'+first+'; inactive +'+(g.score-50-first))
-          run();tile(T.POWER);repeat(480,updateModes);Object.assign(h[0],{x:b.x,y:b.y});hit();check(46,!h[0].frightened&&g.state===S.DYING,'After 8 s '+g.state)
+          run();tile(T.POWER);repeat(721,updateModes);Object.assign(h[0],{x:b.x,y:b.y});hit();check(46,!h[0].frightened&&g.state===S.DYING,'After 12 s '+g.state)
           })
           group(40,()=>{run();repeat(30,()=>tile());let old=g.grid.map(r=>[...r]);sprinkleBonusPellets();let n=0,valid=true;g.grid.forEach((r,y)=>r.forEach((v,x)=>{if(v!==old[y][x]){n++;valid&&=v===T.PELLET&&old[y][x]===T.FLOOR}}));check(40,valid&&n>0&&n<=26,n+' changed tiles; valid '+valid)})
           group(36,()=>{let scores=[],grids=new Set()
@@ -127,14 +127,15 @@ jobs:
           group(42,()=>{run();let old=h.map(e=>[e.x,e.y].join());repeat(600,dt=>h.forEach(e=>updateGhost(e,dt)));check(42,h.length===4&&h.every((e,i)=>old[i]!==[e.x,e.y].join()),'After 10 s '+h.map(e=>e.state))})
           group(55,()=>{let collide=()=>{Object.assign(h[0],{x:b.x,y:b.y});hit();repeat(130,update)}
           run();let start=pos().join();tile();let n=g.pelletsLeft;collide();check(55,g.lives===4,'Lives 5 → '+g.lives);check(56,pos().join()===start&&g.score===10&&n===g.pelletsLeft,'Position '+pos()+'; score '+g.score+'; remaining '+g.pelletsLeft)
-          run('extreme');let total=g.pelletsLeft;tile();collide();tap('ArrowRight');check(57,g.lives===0&&g.state===S.GAME_OVER,'Lives '+g.lives+'; '+g.state);tap('Enter');update(2.5);check(58,g.state===S.PLAY&&g.lives===1&&g.score===0&&g.pelletsLeft===total,'Restart '+[g.state,g.score,g.lives,g.pelletsLeft])})
+          run('extreme');let total=g.pelletsLeft;tile();collide();tap('ArrowRight');check(57,g.lives===0&&g.state===S.GAME_OVER,'Lives '+g.lives+'; '+g.state);tap('ArrowLeft');tap('Enter');update(2.5);check(58,g.state===S.PLAY&&g.lives===1&&g.score===0&&g.pelletsLeft===total,'Restart '+[g.state,g.score,g.lives,g.pelletsLeft])})
           group(60,()=>{run();g.pelletsLeft=2;tile();check(61,g.level===1&&g.state===S.PLAY,'Remaining '+g.pelletsLeft+'; level '+g.level);tile();let state=g.state,s=g.score;update(8);updateHud();check(60,state===S.LEVEL_CLEAR&&g.level===2&&g.score>=s&&g.pelletsLeft>0,state+' → '+g.level+'; score '+g.score+'; items '+g.pelletsLeft);run();g.level=5;g.pelletsLeft=1;tile();update(8);check(62,g.state===S.WIN&&g.level===5,g.state+'; level '+g.level+'; score '+g.score)})
           group(63,()=>{run();repeat(479,clock);let before=Quiz.active();clock(.02);let q=peek();check(63,!before&&q.cur.a.length===4,'At 8 s options '+q.cur.a.length)
           let snap=()=>[...pos(),g.score,g.lives,g.paused,document.querySelector('#mute-btn').textContent,!!document.fullscreenElement].join(),old=snap()
           tap('ArrowUp');check(64,snap()===old&&peek().sel===3,'Up selected row '+(1+peek().sel)+'; position '+pos());tap('ArrowDown');tap('ArrowDown');let down=peek().sel;tap('ArrowUp');check(69,down===1&&peek().sel===0&&snap()===old,'Rows 1 → '+(1+down)+' → '+(1+peek().sel))
           for(let k of 'ADPMFQ')tap('Key'+k);check(72,Quiz.active()&&peek().sel===0&&snap()===old,'Selection '+(1+peek().sel)+'; unchanged '+(snap()===old))
+          let ctx=document.querySelector('#game').getContext('2d'),orig=ctx.fillText,xy;ctx.fillText=function(s,x,y,...z){if(String(s).includes(peek().cur.a[1].slice(0,12)))xy=[x,y];return orig.call(this,s,x,y,...z)};Quiz.draw(ctx,672,744,1.5);ctx.fillText=orig;if(xy){let canvas=ctx.canvas,r=canvas.getBoundingClientRect();for(let type of ['mousedown','mouseup','click'])canvas.dispatchEvent(new MouseEvent(type,{bubbles:true,clientX:r.left+xy[0]*r.width/672,clientY:r.top+xy[1]*r.height/744}));check(68,peek().sel===1,'Row 2 click at '+xy.map(Math.round)+'; selected '+(peek().sel+1)+'; '+peek().phase)}
           let picks=[];for(let k of [1,2,3,4]){tap('Digit'+k);picks.push(peek().sel+1)}let phase=peek().phase;tap('Enter');check(70,picks.join()==='1,2,3,4'&&phase==='ask'&&peek().phase==='reveal','Rows '+picks+'; '+phase+' → '+peek().phase)
-          run();askQuestion();tap('Enter');tap('Enter');let stay=peek().phase;Quiz.tick(.5);tap('Enter');check(71,stay==='reveal'&&!Quiz.active()&&Quiz.score().asked===1,'Phase '+stay+'; answers '+Quiz.score().asked)
+          Quiz.tick(.6);tap('Enter');run();askQuestion();tap('Enter');let stay=peek().phase;Quiz.tick(.5);tap('Enter');check(71,stay==='reveal'&&!Quiz.active()&&Quiz.score().asked===1,'Phase '+stay+'; answers '+Quiz.score().asked)
           for(let correct of [true,false]){run();askQuestion();let q=peek().cur;tap('Digit'+(1+(q.c+(correct?0:1))%4));tap('Enter');let explain=peek().phase==='reveal'&&!!q.why;Quiz.tick(.6);tap('Enter');check(correct?65:66,explain&&!Quiz.active()&&(correct?g.score===400:g.score===0&&g.lives===5&&Object.keys(g.setbacks).length>0),'Points '+g.score+'; lives '+g.lives+'; effects '+Object.keys(correct?g.active:g.setbacks))}
           Quiz.tick(2);repeat(1199,clock);let early=Quiz.active();clock(.02);check(67,!early&&Quiz.active(),'Before 20 s '+early+'; at 20 s '+Quiz.active())})
           return a})
@@ -142,6 +143,101 @@ jobs:
           await p.close()
           })
           
+          const api=async (path,data)=> (await fetch(local+'api/'+path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})).json()
+          const board=async(map='divot',mode='easy')=>(await api('leaderboard?map='+map+'&mode='+mode)).rows
+          const score=(name,score,map='divot',mode='easy')=>api('score',{name,score,map,mode})
+          const reg=(name,pass='Test4821')=>api('register',{name,pass})
+          const login=(name,pass='Test4821')=>api('login',{name,pass})
+          const best=async(name='Will')=>(await board()).find(x=>x.name===name)?.score
+          const join=async(q,name,create=false,pass='Test4821')=>{
+          await q.click('#board-btn');await q.fill('#gate-name',name);await q.fill('#gate-pass',pass);await q.click(create?'#gate-new':'#gate-in');await q.waitForFunction(n=>document.querySelector('#who').textContent===n,name)}
+          const scope=(q,map='divot',mode='easy')=>q.evaluate(([m,d])=>{__game.setMap(m);__game.setDifficulty(d)},[map,mode])
+          const until=(q,id,part,timeout=5000)=>q.waitForFunction(([id,s])=>document.getElementById(id).innerText.toLowerCase().includes(s.toLowerCase()),[id,part],{timeout})
+          await attempt('accounts',async()=>{
+          p=await page();await open(p)
+          let panels=[]
+          for(let btn of ['board-btn','live-full']){await click(btn);panels.push(await p.isVisible('#gate-form'));await click('gate-guest')}
+          out(79,panels.every(Boolean), 'Board and footer opened form '+panels)
+          await click('board-btn');await p.fill('#gate-pass','Test4821');out(127,await p.getAttribute('#gate-pass','type')==='password','Field type '+await p.getAttribute('#gate-pass','type'))
+          for(let [i,name] of [[92,'ABCDEFGHIJKLMNO'],[93,'A'.repeat(51)]]){await p.fill('#gate-name',name);let n=(await p.inputValue('#gate-name')).length;out(i,n===14,'Typed '+name.length+'; retained '+n)}
+          await click('gate-guest')
+          await join(p,'Will',true);out(85,await best()===0,'Header '+await txt('who')+'; board best '+await best())
+          await click('who');out(98,(await txt('who')).includes('Guest')&&await p.isVisible('#live'),'Header '+await txt('who')+'; board visible '+await p.isVisible('#live'))
+          if(await p.isVisible('#gate-guest'))await click('gate-guest')
+          await join(p,'Will');out(86,(await txt('who'))==='Will','Signed in as '+await txt('who'))
+          })
+          await attempt('validation',async()=>{
+          if(await best()===undefined)await reg('Will')
+          for(let [i,n,v] of [[87,'Will','Wrong000'],[88,'MissingQA','Test4821'],[89,'','Test4821'],[90,'EmptyPass',''],[95,'QA@!#','Test4821']]){
+          let r=await (i<89?login:reg)(n,v);out(i,!r.ok&&!!r.error&&(i>88||r.error==='NAME OR PASSCODE IS WRONG'),r.error||'Accepted')}
+          for(let [i,n,m,x,y] of [[91,'Q','Q1'],[96,'LengthQA','LengthQA','abc','abcd']]){let a=await reg(n,x),b=await reg(m,y);out(i,!a.ok&&b.ok,'Short '+a.error+'; boundary accepted '+b.ok)}
+          let a=await reg('ABCDEFGHIJKLMN'),b=await reg('ABCDEFGHIJKLMNO')
+          out(92,results[92]?.[0]==='Pass'&&a.ok&&!b.ok,'UI limit 14; 14 accepted '+a.ok+'; 15 rejected '+!b.ok)
+          let n='QA Test-1_';out(94,(await reg(n)).ok&&await best(n)===0,'Board name '+(await board()).find(x=>x.name===n)?.name)
+          await reg('Alex');await reg('QA03');await reg('NoRun','Test6043')
+          await Promise.all([score('Will',200),score('Alex',200)])
+          let names=async()=> (await board()).filter(x=>x.score).map(x=>x.name).join(', ')
+          let order=await names();out(107,order==='Alex, Will','200 each. '+order)
+          await Promise.all([score('Will',300),score('QA03',100)]);order=await names();out(106,order==='Will, Alex, QA03',order)
+          out(110,await best()===300&&await best('QA03')===100,'Concurrent saves Will '+await best()+'; QA03 '+await best('QA03'))
+          for(let [i,v] of [[81,100],[82,300]]){let r=await score('Will',v),s=await best();out(i,s===300&&!r.pb,'Best '+s+'; personal best flag '+r.pb)}
+          let dup=await reg('Will','New9999');out(97,!dup.ok&&(await login('Will')).ok&&await best()===300,dup.error+'; retained '+await best())
+          let json=fs.readFileSync('IOT-pacman-project-main/IOT-pacman-project-main/leaderboard.json','utf8')
+          let pub=JSON.stringify(await board()),r=await fetch(local+'leaderboard.json')
+          out(128,!json.includes('Test4821')&&!/salt|hash|passcode/i.test(pub)&&!r.ok,'Plaintext present '+json.includes('Test4821')+'; file HTTP '+r.status+'; public fields '+Object.keys((await board())[0]))
+          })
+          await attempt('board',async()=>{
+          let q=await page();await open(q);await scope(q);await scope(p);await sleep(1000)
+          let list=async q=>(await q.innerText('#live-list')).toLowerCase().replace(/\s+/g,' ')
+          let view=await list(q)
+          out(108,/norun.{0,10}no run yet/i.test(view),view.slice(0,135))
+          let states=await Promise.all([p,q].map(t=>t.innerText('#live-state')))
+          out(100,states.every(s=>s.toLowerCase()==='live')&&view.includes('300')&&view===await list(p),states+'; '+view.slice(0,65))
+          await score('Alex',500,'lake','hard');await sleep(700)
+          let hud=async()=>q.evaluate(()=>document.querySelector('#highscore').parentElement.innerText.replace(/\s+/g,' '))
+          let first=await hud();await scope(q,'lake','hard');await sleep(950);let second=await hud(),lake=await list(q),rec=await q.innerText('#live-record')
+          out(84,/300.*will|will.*300/i.test(first)&&/500.*alex|alex.*500/i.test(second),'HUD '+first+' / '+second+'; record '+rec)
+          out(109,view.includes('300')&&!view.includes('500')&&lake.includes('500')&&!lake.includes('300'),'Divot '+view.slice(0,34)+'; Lake '+lake.slice(0,33))
+          await scope(q);await sleep(500);await score('Alex',300);let t=Date.now();await score('Will',310);await until(q,'live-list','310',20000);let ms=Date.now()-t
+          out(101,ms<=5000,ms+' ms to show 310 without reload')
+          let high=await hud();out(83,/310.*will|will.*310/i.test(high),'Board Will 310; HUD '+high)
+          await q.evaluate(()=>document.querySelector('#score').textContent='999999');await q.reload();await until(q,'live-list','310')
+          out(123,await best()===310&&await q.innerText('#score')!=='999999','Reloaded HUD '+await q.innerText('#score')+'; shared best '+await best())
+          await p.reload();await until(p,'live-list','310');out(118,await best()===310,'After reload Will '+await best())
+          await p.close();p=await page();await open(p);await join(p,'Will');await scope(p);await until(p,'live-list','310');out(119,await best()===310,'Fresh profile '+await txt('who')+' '+await best())
+          await score('Alex',1000);await until(p,'live-list','1,000').catch(()=>{});await sleep(400)
+          let prompt=async n=>{await p.evaluate(n=>LiveBoard.setRun(n,true,{level:1,levels:5,lives:5}),n);await sleep(300);return (await txt('live-you')).replace(/\s+/g,' ')}
+          for(let [i,n,re] of [[113,999,/2 to pass/i],[114,1000,/1 to pass/i],[115,1001,/hold on/i]]){let s=await prompt(n);out(i,re.test(s),s)}
+          let a=await prompt(900),b=await prompt(910);out(116,/101 to pass/i.test(a)&&/91 to pass/i.test(b),a+' → '+b)
+          await p.evaluate(()=>LiveBoard.setRun(0,false));await p.close()
+          await join(q,'NoRun',false,'Test6043');await sleep(650);let s=await q.innerText('#live-you');out(117,/get ranked/i.test(s),s);await q.close()
+          })
+          
+          await attempt('layout',async()=>{
+          p=await page();await open(p);let fits=[]
+          for(let [width,height] of [[1366,768],[1024,600],[2560,1440],[1920,1080]]){
+          if(width===2560)await key('Enter')
+          await p.setViewportSize({width,height});await sleep(400)
+          let f=await ev(()=>{let box=document.querySelector('#game').getBoundingClientRect();return [Math.abs(box.width/box.height-672/744)<.03,...['#score','#lives','#pause-btn','#game'].map(id=>{let r=document.querySelector(id).getBoundingClientRect();return r.width>0&&r.left>=0&&r.right<=innerWidth&&r.bottom<=document.documentElement.scrollHeight})]})
+          fits.push(f.every(Boolean));if(width===1024||width===1920){out(width===1024?140:141,fits.every(Boolean),'Aspect ratio and reachable controls '+fits.join(', '));fits=[]}}
+          await p.close()
+          })
+          await attempt('guest',async()=>{
+          p=await page();await open(p);let initial=JSON.stringify(await board());await key('3');await key('Enter');await p.waitForFunction(()=>__game.game.score>=10,null,{timeout:15000})
+          let s=await ev(()=>__game.game.score);await p.close();out(99,initial===JSON.stringify(await board()),'Guest score '+s+' before close; board unchanged '+(initial===JSON.stringify(await board())))
+          })
+          await attempt('live',async()=>{
+          let q=await page();await open(q);await scope(q);p=await page();await open(p);await join(p,'Will');await scope(p,'divot','hard');await key('Enter')
+          await p.waitForFunction(()=>__game.game.score>0,null,{timeout:15000});await key('p');await sleep(5000)
+          let card=()=>q.innerText('#live-runs'),s=await card(),value=await ev(()=>__game.game.score)
+          out(103,/Will/i.test(s)&&/hard/i.test(s)&&/divot/i.test(s)&&s.includes('1/8')&&s.includes(String(value)),s+'; actual '+value)
+          let count=()=>q.innerText('#live-runs-count'),n=[await count()]
+          let z=await page();await open(z);await join(z,'Alex');await scope(z,'park');await z.keyboard.press('Enter');await sleep(3800);await z.keyboard.press('p');await sleep(1800);n.push(await count());let cards=await card();out(112,/Alex/i.test(cards)&&/Will/i.test(cards)&&/park/i.test(cards)&&/divot/i.test(cards),cards)
+          await z.close();await sleep(18000);n.push(await count());out(102,n.join()==='1,2,1','Active counts '+n)
+          let t=Date.now();await p.close();await q.waitForFunction(()=>!document.querySelector('#live-runs').innerText.includes('Will')||document.querySelector('#live-runs-wrap').hidden,null,{timeout:20000}).catch(()=>{})
+          let gone=await q.evaluate(()=>document.querySelector('#live-runs-wrap').hidden||!document.querySelector('#live-runs').textContent.includes('Will'));out(104,gone,'Removed '+gone+' after '+(Date.now()-t)+' ms')
+          await q.close()
+          })
           }finally{await browser.close()}
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'|Case|Check|Observation|\n|---|---|---|\n'+Object.entries(results).map(([i,[r,s]])=>'|T'+i+'|'+r+'|'+s+'|\n').join(''))
           if(Object.values(results).some(([r])=>r==='Fail')||!results[1])process.exitCode=1
