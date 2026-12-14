@@ -1,0 +1,320 @@
+name: Burger Munch test plan
+on:
+  push:
+    branches: [test/burger-munch-smoke-4e53870]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: npm install --no-save playwright@1.56.1 pngjs@7.0.0
+      - name: Exercise test plan
+        run: |
+          cd IOT-pacman-project-main/IOT-pacman-project-main
+          rm -f leaderboard.json
+          node server.js &
+          cd ../..
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:3000/ >/dev/null
+          node <<'JS'
+          const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:assert/strict')
+          const local='http://127.0.0.1:3000/',site='https://burger-munch.onrender.com/'
+          const results={},out=(id,ok,s)=>{results[id]=[ok?'Pass':'Fail',String(s)];console.log('CASE',id,JSON.stringify(results[id]))}
+          const attempt=async(id,f)=>{try{await f()}catch(e){console.log('BLOCK',id,e.message.slice(0,120))}}
+          const sleep=n=>new Promise(r=>setTimeout(r,n))
+          ;(async()=>{
+          const browser=await chromium.launch({channel:'chrome',args:['--disable-background-timer-throttling','--disable-renderer-backgrounding']})
+          try{
+          const page=async()=>{let p=await browser.newPage({viewport:{width:1920,height:1080}});p.setDefaultTimeout(4500);p.on('pageerror',e=>console.log('PAGE',e.message));return p}
+          await attempt(1,async()=>{
+          const p=await page()
+          let r=await p.goto(site,{timeout:100000,waitUntil:'domcontentloaded'})
+          await p.click('#join-guest');await p.waitForFunction(()=>window.__game&&document.querySelector('#game').clientWidth>200)
+          out(1,r.ok()&&await p.title()==='Burger Munch','HTTP '+r.status()+'; '+await p.title()+' canvas and guest menu loaded.')
+          out(129,p.url().startsWith('https:')&&!!await r.securityDetails(),'Chrome accepted TLS. '+(await r.securityDetails())?.protocol)
+          let times=[]
+          for(let i=0;i<3;i++){let t=Date.now();await p.reload({waitUntil:'domcontentloaded',timeout:30000});await p.waitForFunction(()=>window.__game&&document.querySelector('#game').clientWidth);times.push(Date.now()-t)}
+          out(2,times[0]<=5000,times[0]+' ms to game initialisation')
+          out(130,Math.max(...times)<=5000,times.join(', ')+' ms')
+          await p.context().setOffline(true)
+          let err=await p.reload().then(()=>'',e=>e.message.split('\n')[0])
+          await p.context().setOffline(false);await p.goto(site,{waitUntil:'domcontentloaded',timeout:30000});await p.waitForFunction(()=>window.__game)
+          out(5,!!err,err+'; recovered online')
+          await p.close()
+          })
+          let p=await page()
+          const key=k=>p.keyboard.press(k),click=id=>p.click('#'+id),txt=id=>p.innerText('#'+id),ev=f=>p.evaluate(f)
+          const open=async q=>{await q.goto(local,{waitUntil:'domcontentloaded'});await q.waitForFunction(()=>window.__game);if(await q.isVisible('#join-guest'))await q.click('#join-guest')}
+          await open(p)
+          await attempt('UI',async()=>{
+          const region=async id=>{await p.waitForFunction(id=>__game.menu.regions.some(r=>r.id===id),id);let [x,y]=await p.evaluate(id=>{let r=__game.menu.regions.find(r=>r.id===id),c=document.querySelector('#game'),b=c.getBoundingClientRect();return [b.left+(r.x+r.w/2)*b.width/c.width,b.top+(r.y+r.h/2)*b.height/c.height]},id);await p.mouse.click(x,y);await sleep(300)}
+          const map=()=>txt('map-btn'),mode=()=>txt('mode-btn')
+          for(let [i,seq,expected] of [[6,['map-next','map-prev'],'DUSTY DIVOT,TILTED TOWERS'],[7,['map-prev','map-next','map-prev','map-next'],'PLEASANT PARK,TILTED TOWERS,PLEASANT PARK,TILTED TOWERS'],[8,['ArrowRight','ArrowLeft'],'DUSTY DIVOT,TILTED TOWERS'],[9,['2','ArrowUp','ArrowDown','ArrowDown'],'HARD,EASY,HARD,EXTREME'],[17,['1','2','3'],'EASY,HARD,EXTREME']]){
+          let a=[];for(let k of seq){if(k.startsWith('map'))await region(k);else await key(k);a.push((await (i<9?map():mode())).toUpperCase())}out(i,a.join()==expected,a.join(' → '))}
+          for(let [i,m] of ['easy','hard','extreme'].entries()){await region('mode:'+m);let a=await ev(()=>{let {game:g,DIFFICULTIES:d}=__game,x=d[g.difficulty];return [x.stars,x.lives,x.levels,x.scoreMul]});out(10+i,a.join()===['1,5,5,1','2,3,8,2','3,1,3,4'][i],m+' stars/lives/boards/bonus '+a.join('/'))}
+          await key('ArrowLeft');await key('2');await region('play')
+          let start=async id=>{let a=await ev(()=>[__game.game.score,__game.game.lives,document.querySelector('#level').textContent,document.querySelector('#map-title').textContent,__game.game.difficulty]);await p.waitForFunction(()=>__game.game.state===__game.STATE.PLAY,null,{timeout:15000});out(id,a.join().toLowerCase()===(id===13?'0,3,1/8,pleasant park,hard':'0,5,1/5,tilted towers,easy'),a.join(' · ')+'; play started')}
+          await start(13)
+          await p.reload();await p.waitForFunction(()=>window.__game);if(await p.isVisible('#join-guest'))await click('join-guest')
+          await key('ArrowRight');await key('1');await key('Enter');await start(14)
+          await p.waitForFunction(()=>__game.game.score>0)
+          for(let i of [73,74,80]){
+          let toggle=()=>i===74?click('pause-btn'):key('p')
+          await toggle()
+          let snap=()=>ev(()=>[__game.game.paused,__game.pac.x,__game.game.score,__game.game.quizTimer,__game.game.lives,document.querySelector('#pause-btn').textContent])
+          let a=await snap();await sleep(400);let b=await snap();if(i===80)await key('Enter');else await toggle();let c=await snap()
+          out(i,a[0]&&a.join()==b.join()&&!c[0]&&c[2]>=a[2]&&a[4]==c[4],a[5]+' → '+c[5]+'; frozen '+(a.join()==b.join())+'; score '+a[2]+' → '+c[2])}
+          for(let i of [75,76,77,78])await attempt(i,async()=>{let a=[];for(let n=0;n<2;n++){if(i%2)await key(i<77?'m':'f');else await click(i<77?'mute-btn':'fullscreen-btn');await sleep(220);a.push(i<77?await txt('mute-btn'):await ev(()=>!!document.fullscreenElement))}out(i,a.join()===(i<77?'Sound off,Sound on':'true,false'),a.join(' → '))})
+          })
+          await p.close()
+          
+          await attempt('engine',async()=>{
+          p=await page()
+          for(let file of ['game','quiz'])await p.route('**/js/'+file+'.js',async route=>{
+          let resp=await route.fetch(),s=await resp.text()
+          if(file==='game')s=s.replaceAll('requestAnimationFrame(frame);','').replace('window.__game =','window.lab={update,updatePac,updateGhost,updateModes,checkGhostCollisions,updateQuizClock,askQuestion,eatTile,draw,drawTitleScreen,T,centerOf,tileOf,isWallFor,pacSpeed,ghostSpeed,diff,tickScore,sprinkleBonusPellets,clearHeld,updateMenu,CHALLENGE};window.__game =')
+          else s=s.replace('global.Quiz =','global.acpo=()=>{pool.push(BANK.findIndex(x=>x.q.includes("ACPO principle 3")))};global.peek=()=>({cur,sel,phase});global.Quiz =')
+          await route.fulfill({response:resp,body:s})
+          })
+          await open(p)
+          let rows=await ev(()=>{
+          let a=[],check=(i,b,s)=>a.push([i,!!b,String(s)]),{game:g,pac:b,ghosts:h,STATE:S,startGame,setMap,setDifficulty,updateHud}=__game
+          let {update,updatePac,updateGhost,updateModes,checkGhostCollisions:hit,updateQuizClock:clock,askQuestion,eatTile:eat,draw,T,centerOf:c,tileOf:t,isWallFor:wall,pacSpeed,ghostSpeed,diff,tickScore,sprinkleBonusPellets,clearHeld,CHALLENGE}=lab
+          let run=(mode='easy',map='tilted')=>{clearHeld();setMap(map);setDifficulty(mode);startGame();update(2.41);updateHud()}
+          let press=(code,type='keydown')=>document.dispatchEvent(new KeyboardEvent(type,{code,key:code,bubbles:true,cancelable:true}))
+          let tap=k=>{press(k);press(k,'keyup')}
+          let pos=()=>[b.x,b.y],at=(x,y,d)=>Object.assign(b,{x:c(x),y:c(y),dir:d,next:d,nextTtl:0})
+          let tile=(type=T.PELLET)=>{let y=g.grid.findIndex(row=>row.includes(type)),x=g.grid[y].indexOf(type);at(x,y,'left');eat();return g.grid[y][x]===T.FLOOR}
+          let repeat=(n,f)=>{for(let j=0;j<n;j++)f(1/60)}
+          let group=(i,f)=>{try{f()}catch(e){a.push([0,false,i+' '+e.message])}}
+          group(15,()=>{let texts=[],ctx=document.getElementById('game').getContext('2d'),old=ctx.fillText;ctx.fillText=function(s,...v){texts.push(String(s));old.call(this,s,...v)};lab.updateMenu(1);draw(0);ctx.fillText=old;let count=texts.find(x=>/\d+\s*\/\s*8/.test(x));check(15,count&&parseInt(count)<=8,count||texts.slice(-12));check(16,texts.some(x=>x.includes('CHALLENGE'))&&!!CHALLENGE,JSON.stringify(CHALLENGE))})
+          group(18,()=>{run('easy','divot');document.querySelector('#map-btn').click();document.querySelector('#mode-btn').click();tap('Digit3');update(.02);check(18,g.mapKey==='divot'&&g.difficulty==='easy'&&g.state===S.PLAY,[g.mapKey,g.difficulty,g.state])})
+          let dirs=['right','left','up','down'],vectors=[[1,0],[-1,0],[0,-1],[0,1]]
+          for(let i=0;i<8;i++)group(i+19,()=>{
+          run();let j=i%4,[dx,dy]=vectors[j],d=dirs[j],k=i<4?'Arrow'+d[0].toUpperCase()+d.slice(1):['KeyD','KeyA','KeyW','KeyS'][j]
+          outer:for(let y=1;y<30;y++)for(let x=1;x<27;x++)if(!wall(x,y,null)&&!wall(x+dx,y+dy,null)){
+          at(x,y,dirs[j^1]);let [u,v]=pos();press(k);repeat(7,updatePac);press(k,'keyup');check(i+19,(b.x-u)*dx+(b.y-v)*dy>0&&!wall(t(b.x),t(b.y),null),k+' '+[u,v]+' → '+pos().map(Math.round));break outer}})
+          group(27,()=>{
+          run();at(1,1,'right');press('ArrowRight');repeat(120,updatePac);press('ArrowRight','keyup');let x=b.x;check(27,x>c(1)&&!wall(t(x),1,null),'x '+c(1)+' → '+Math.round(x))
+          repeat(180,updatePac);check(30,wall(t(b.x)+1,t(b.y),null)&&!wall(t(b.x),t(b.y),null),'Stopped at tile '+[t(b.x),t(b.y)])
+          let d=b.dir;for(let z=0;z<3;z++)tap('KeyQ');check(29,d===b.dir&&!g.paused&&g.state===S.PLAY,'Direction '+b.dir+', state '+g.state)
+          at(0,14,'left');repeat(15,updatePac);let left=t(b.x);at(27,14,'right');repeat(15,updatePac);check(32,left>=25&&t(b.x)<=2&&g.lives===5,'Exit columns '+left+' and '+t(b.x))
+          let edges=[];for(let [y,d] of [[1,'up'],[29,'down']]){at(1,y,d);repeat(60,updatePac);edges.push(t(b.y))}check(33,edges.join()==='1,29','Rows '+edges)
+          })
+          for(let i of [28,31])group(i,()=>{run();outer:for(let y=3;y<29;y++)for(let x=2;x<26;x++)if(!wall(x,y,null)&&!wall(x-1,y,null)&&!wall(x,y-1,null)&&!wall(x,y+1,null)){
+          at(x,y,i===28?'right':'up');if(i===28){b.x-=18;press('ArrowRight');press('ArrowUp')}else{b.y+=18;tap('ArrowLeft')}
+          let turned=false,safe=true;repeat(i===28?120:14,dt=>{updatePac(dt);turned ||= b.dir===(i===28?'up':'left');safe &&= !wall(t(b.x),t(b.y),null)});clearHeld();check(i,turned&&safe,'Junction '+[x,y]+' turned '+turned+', stayed on path '+safe);break outer}})
+          group(34,()=>{
+          run();let removed=tile();repeat(120,tickScore);check(34,removed&&g.score===10&&document.querySelector('#score').textContent==='000010','HUD '+document.querySelector('#score').textContent)
+          eat();check(37,g.score===10,'Second visit total '+g.score);tile();tile();repeat(120,tickScore);check(38,g.score===30,'Total '+g.score+'; HUD '+document.querySelector('#score').textContent)
+          run();let gone=tile(T.POWER);check(35,gone&&g.score===50&&g.munchTimer>0,'Score '+g.score+'; Munch '+g.munchTimer+' s')
+          check(43,h.some(e=>e.frightened),'Frightened '+h.filter(e=>e.frightened).length+' of '+h.length)
+          let e=h.find(e=>e.frightened);if(e){e.x=b.x;e.y=b.y;hit();check(44,g.score===450&&g.lives===5&&e.state==='eaten','Total '+g.score+', lives '+g.lives+', enemy '+e.state);hit();let states=new Set();repeat(900,dt=>{updateGhost(e,dt);states.add(e.state)});check(45,g.score===450&&states.has('entering')&&e.state!=='eaten','Score '+g.score+'; '+[...states])}
+          run();tile(T.POWER);tile();let first=g.score-50;g.combo=0;g.comboMult=1;g.munchTimer=0;tile();check(41,first===20&&g.score===80,'Active +'+first+'; inactive +'+(g.score-50-first))
+          run();tile(T.POWER);repeat(721,updateModes);Object.assign(h[0],{x:b.x,y:b.y});hit();check(46,!h[0].frightened&&g.state===S.DYING,'After 12 s '+g.state)
+          })
+          group(40,()=>{run();repeat(30,()=>tile());let old=g.grid.map(r=>[...r]);sprinkleBonusPellets();let n=0,valid=true;g.grid.forEach((r,y)=>r.forEach((v,x)=>{if(v!==old[y][x]){n++;valid&&=v===T.PELLET&&old[y][x]===T.FLOOR}}));check(40,valid&&n>0&&n<=26,n+' changed tiles; valid '+valid)})
+          group(36,()=>{let scores=[],grids=new Set()
+          for(let [i,map] of ['divot','lake','park','tilted'].entries()){run('easy',map);let x=b.x;draw(0);grids.add(JSON.stringify(g.grid));repeat(10,updatePac);let name=document.querySelector('#map-title').textContent;check(48+i,g.mapKey===map&&x!==b.x&&grids.size===i+1&&name===document.querySelector('#map-btn').textContent,name+'; x '+x+' → '+Math.round(b.x)+'; '+h.length+' enemies');run('easy',map);tile();scores.push(g.score)}
+          check(36,scores.every(s=>s===10),'Four maps '+scores);check(47,grids.size===4&&h.length===4,'Distinct grids '+grids.size+'; enemies '+h.length)})
+          group(39,()=>{let scores=[],levels=[],easy=0;for(let [i,m] of ['easy','hard','extreme'].entries()){run(m);let v=ghostSpeed(h[0]),u=pacSpeed();if(!i)easy=v;levels.push(document.querySelector('#level').textContent);check(52+i,g.lives===[5,3,1][i]&&[v<u,v>easy,v>u][i],g.lives+' lives; '+levels[i]+'; enemy/player '+v.toFixed(1)+'/'+u.toFixed(1)+' px/s');tile();scores.push(g.score)}
+          check(39,scores.join()==='10,20,40','Scores '+scores);check(59,levels.join()==='1/5,1/8,1/3','Storm '+levels)})
+          group(42,()=>{run();let old=h.map(e=>[e.x,e.y].join());repeat(600,dt=>h.forEach(e=>updateGhost(e,dt)));check(42,h.length===4&&h.every((e,i)=>old[i]!==[e.x,e.y].join()),'After 10 s '+h.map(e=>e.state))})
+          group(55,()=>{let collide=()=>{Object.assign(h[0],{x:b.x,y:b.y});hit();repeat(130,update)}
+          run();let start=pos().join();tile();let n=g.pelletsLeft;collide();check(55,g.lives===4,'Lives 5 → '+g.lives);check(56,pos().join()===start&&g.score===10&&n===g.pelletsLeft,'Position '+pos()+'; score '+g.score+'; remaining '+g.pelletsLeft)
+          run('extreme');let total=g.pelletsLeft;tile();collide();tap('ArrowRight');check(57,g.lives===0&&g.state===S.GAME_OVER,'Lives '+g.lives+'; '+g.state);tap('ArrowLeft');tap('Enter');update(2.5);check(58,g.state===S.PLAY&&g.lives===1&&g.score===0&&g.pelletsLeft===total,'Restart '+[g.state,g.score,g.lives,g.pelletsLeft])})
+          group(60,()=>{run();g.pelletsLeft=2;tile();check(61,g.level===1&&g.state===S.PLAY,'Remaining '+g.pelletsLeft+'; level '+g.level);tile();let state=g.state,s=g.score;update(8);updateHud();check(60,state===S.LEVEL_CLEAR&&g.level===2&&g.score>=s&&g.pelletsLeft>0,state+' → '+g.level+'; score '+g.score+'; items '+g.pelletsLeft);run();g.level=5;g.pelletsLeft=1;tile();update(8);check(62,g.state===S.WIN&&g.level===5,g.state+'; level '+g.level+'; score '+g.score)})
+          group(63,()=>{run();repeat(479,clock);let before=Quiz.active();clock(.02);let q=peek();check(63,!before&&q.cur.a.length===4,'At 8 s options '+q.cur.a.length)
+          let snap=()=>[...pos(),g.score,g.lives,g.paused,document.querySelector('#mute-btn').textContent,!!document.fullscreenElement].join(),old=snap()
+          tap('ArrowUp');check(64,snap()===old&&peek().sel===3,'Up selected row '+(1+peek().sel)+'; position '+pos());tap('ArrowDown');tap('ArrowDown');let down=peek().sel;tap('ArrowUp');check(69,down===1&&peek().sel===0&&snap()===old,'Rows 1 → '+(1+down)+' → '+(1+peek().sel))
+          for(let k of 'ADPMFQ')tap('Key'+k);check(72,Quiz.active()&&peek().sel===0&&snap()===old,'Selection '+(1+peek().sel)+'; unchanged '+(snap()===old))
+          let ctx=document.querySelector('#game').getContext('2d'),orig=ctx.fillText,xy;ctx.fillText=function(s,x,y,...z){if(String(s).startsWith('2. '))xy=[x,y];return orig.call(this,s,x,y,...z)};Quiz.draw(ctx,672,744,1.5);ctx.fillText=orig;if(xy){let canvas=ctx.canvas,r=canvas.getBoundingClientRect();for(let type of ['mousedown','mouseup','click'])canvas.dispatchEvent(new MouseEvent(type,{bubbles:true,clientX:r.left+(xy[0]+75)*r.width/672,clientY:r.top+xy[1]*r.height/744}));check(68,peek().sel===1,'Row 2 click at '+xy.map(Math.round)+'; selected '+(peek().sel+1)+'; '+peek().phase)}
+          let picks=[];for(let k of [1,2,3,4]){tap('Digit'+k);picks.push(peek().sel+1)}let phase=peek().phase;tap('Enter');check(70,picks.join()==='1,2,3,4'&&phase==='ask'&&peek().phase==='reveal','Rows '+picks+'; '+phase+' → '+peek().phase)
+          Quiz.tick(.6);tap('Enter');run();askQuestion();tap('Enter');let stay=peek().phase;Quiz.tick(.5);tap('Enter');check(71,stay==='reveal'&&!Quiz.active()&&Quiz.score().asked===1,'Phase '+stay+'; answers '+Quiz.score().asked)
+          for(let correct of [true,false]){run();acpo();askQuestion();let q=peek().cur;if(!q.q.includes('ACPO principle 3'))throw Error('ACPO not found');let idx=q.a.indexOf(correct?'An audit trail a third party could repeat':'A police officer present');for(let i=0;i<idx;i++)tap('ArrowDown');tap('Enter');let explain=peek().phase==='reveal'&&!!q.why;Quiz.tick(.6);tap('Enter');check(correct?65:66,explain&&!Quiz.active()&&(correct?g.score===400:g.score===0&&g.lives===5&&Object.keys(g.setbacks).length>0),'ACPO 3 row '+(idx+1)+'; points '+g.score+'; lives '+g.lives+'; effects '+Object.keys(correct?g.active:g.setbacks))}
+          Quiz.tick(2);repeat(1199,clock);let early=Quiz.active();clock(.02);check(67,!early&&Quiz.active(),'Before 20 s '+early+'; at 20 s '+Quiz.active())})
+          return a})
+          for(let [i,b,s] of rows)if(i)out(i,b,s);else console.log('BLOCK',s)
+          await p.close()
+          })
+          
+          const api=async (path,data)=> (await fetch(local+'api/'+path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})).json()
+          const board=async(map='divot',mode='easy')=>(await api('leaderboard?map='+map+'&mode='+mode)).rows
+          const score=(name,score,map='divot',mode='easy')=>api('score',{name,score,map,mode})
+          const reg=(name,pass='Test4821')=>api('register',{name,pass})
+          const login=(name,pass='Test4821')=>api('login',{name,pass})
+          const best=async(name='Will')=>(await board()).find(x=>x.name===name)?.score
+          const join=async(q,name,create=false,pass='Test4821')=>{
+          await q.click('#board-btn');await q.fill('#gate-name',name);await q.fill('#gate-pass',pass);await q.click(create?'#gate-new':'#gate-in');await q.waitForFunction(n=>document.querySelector('#who').textContent===n,name)}
+          const scope=(q,map='divot',mode='easy')=>q.evaluate(([m,d])=>{__game.setMap(m);__game.setDifficulty(d)},[map,mode])
+          const until=(q,id,part,timeout=5000)=>q.waitForFunction(([id,s])=>document.getElementById(id).innerText.toLowerCase().includes(s.toLowerCase()),[id,part],{timeout})
+          await attempt('accounts',async()=>{
+          p=await page();await open(p)
+          let panels=[]
+          for(let btn of ['board-btn','live-full']){await click(btn);panels.push(await p.isVisible('#gate-form'));await click('gate-guest')}
+          out(79,panels.every(Boolean), 'Board and footer opened form '+panels)
+          await click('board-btn');await p.fill('#gate-pass','Test4821');out(127,await p.getAttribute('#gate-pass','type')==='password','Field type '+await p.getAttribute('#gate-pass','type'))
+          for(let [i,name] of [[92,'ABCDEFGHIJKLMNO'],[93,'A'.repeat(51)]]){await p.fill('#gate-name',name);let n=(await p.inputValue('#gate-name')).length;out(i,n===14,'Typed '+name.length+'; retained '+n)}
+          await click('gate-guest')
+          await join(p,'Will',true);out(85,await best()===0,'Header '+await txt('who')+'; board best '+await best())
+          await click('who');if(await p.isVisible('#gate-guest'))await click('gate-guest');await sleep(350);out(98,(await txt('who')).includes('Guest')&&await p.isVisible('#live'),'Header '+await txt('who')+'; board visible '+await p.isVisible('#live'))
+          if(await p.isVisible('#gate-guest'))await click('gate-guest')
+          await join(p,'Will');out(86,(await txt('who'))==='Will','Signed in as '+await txt('who'))
+          })
+          await attempt('validation',async()=>{
+          if(await best()===undefined)await reg('Will')
+          for(let [i,n,v] of [[87,'Will','Wrong000'],[88,'MissingQA','Test4821'],[89,'','Test4821'],[90,'EmptyPass',''],[95,'QA@!#','Test4821']]){
+          let r=await (i<89?login:reg)(n,v);out(i,!r.ok&&!!r.error&&(i>88||r.error==='NAME OR PASSCODE IS WRONG'),r.error||'Accepted')}
+          for(let [i,n,m,x,y] of [[91,'Q','Q1'],[96,'LengthQA','LengthQA','abc','abcd']]){let a=await reg(n,x),b=await reg(m,y);out(i,!a.ok&&b.ok,'Short '+a.error+'; boundary accepted '+b.ok)}
+          let a=await reg('ABCDEFGHIJKLMN'),b=await reg('ABCDEFGHIJKLMNO')
+          out(92,results[92]?.[0]==='Pass'&&a.ok&&!b.ok,'UI limit 14; 14 accepted '+a.ok+'; 15 rejected '+!b.ok)
+          let n='QA Test-1_';out(94,(await reg(n)).ok&&await best(n)===0,'Board name '+(await board()).find(x=>x.name===n)?.name)
+          await reg('Alex');await reg('QA03');await reg('NoRun','Test6043')
+          await Promise.all([score('Will',200),score('Alex',200)])
+          let names=async()=> (await board()).filter(x=>x.score).map(x=>x.name).join(', ')
+          let order=await names();out(107,order==='Alex, Will','200 each. '+order)
+          await Promise.all([score('Will',300),score('QA03',100)]);order=await names();out(106,order==='Will, Alex, QA03',order)
+          out(110,await best()===300&&await best('QA03')===100,'Concurrent saves Will '+await best()+'; QA03 '+await best('QA03'))
+          for(let [i,v] of [[81,100],[82,300]]){let r=await score('Will',v),s=await best();out(i,s===300&&!r.pb,'Best '+s+'; personal best flag '+r.pb)}
+          let dup=await reg('Will','New9999');out(97,!dup.ok&&(await login('Will')).ok&&await best()===300,dup.error+'; retained '+await best())
+          let json=fs.readFileSync('IOT-pacman-project-main/IOT-pacman-project-main/leaderboard.json','utf8')
+          let pub=JSON.stringify(await board()),r=await fetch(local+'leaderboard.json')
+          out(128,!json.includes('Test4821')&&!/salt|hash|passcode/i.test(pub)&&!r.ok,'Plaintext present '+json.includes('Test4821')+'; file HTTP '+r.status+'; public fields '+Object.keys((await board())[0]))
+          })
+          await attempt('board',async()=>{
+          let q=await page();await open(q);await scope(q);await scope(p);await sleep(1000)
+          let list=async q=>(await q.innerText('#live-list')).toLowerCase().replace(/\s+/g,' ')
+          let view=await list(q)
+          out(108,/norun.{0,10}no run yet/i.test(view),view.slice(0,135))
+          let states=await Promise.all([p,q].map(t=>t.innerText('#live-state')))
+          out(100,states.every(s=>s.toLowerCase()==='live')&&view.includes('300')&&view===await list(p),states+'; '+view.slice(0,65))
+          await score('Alex',500,'lake','hard');await sleep(700)
+          let hud=async()=>q.evaluate(()=>document.querySelector('#highscore').parentElement.innerText.replace(/\s+/g,' '))
+          let first=await hud();await scope(q,'lake','hard');await sleep(950);let second=await hud(),lake=await list(q),rec=await q.innerText('#live-record')
+          out(84,/300.*will|will.*300/i.test(first)&&/500.*alex|alex.*500/i.test(second),'HUD '+first+' / '+second+'; record '+rec)
+          out(109,view.includes('300')&&!view.includes('500')&&lake.includes('500')&&!lake.includes('300'),'Divot '+view.slice(0,34)+'; Lake '+lake.slice(0,33))
+          await scope(q);await sleep(500);await score('Alex',300);let t=Date.now();await score('Will',310);await until(q,'live-list','310',20000);let ms=Date.now()-t
+          out(101,ms<=5000,ms+' ms to show 310 without reload')
+          await sleep(1200);let high=await hud();out(83,/310.*will|will.*310/i.test(high),'Board Will 310; HUD '+high)
+          await q.evaluate(()=>document.querySelector('#score').textContent='999999');await q.reload();await until(q,'live-list','310')
+          out(123,await best()===310&&await q.innerText('#score')!=='999999','Reloaded HUD '+await q.innerText('#score')+'; shared best '+await best())
+          await p.reload();await until(p,'live-list','310');out(118,await best()===310,'After reload Will '+await best())
+          await p.close();p=await page();await open(p);await join(p,'Will');await scope(p);await until(p,'live-list','310');out(119,await best()===310,'Fresh profile '+await txt('who')+' '+await best())
+          await score('Alex',1000);await until(p,'live-list','1,000').catch(()=>{});await sleep(400)
+          let prompt=async n=>{await p.evaluate(n=>LiveBoard.setRun(n,true,{level:1,levels:5,lives:5}),n);await sleep(300);return (await txt('live-you')).replace(/\s+/g,' ')}
+          for(let [i,n,re] of [[113,999,/2 to pass/i],[114,1000,/1 to pass/i],[115,1001,/hold on/i]]){let s=await prompt(n);out(i,re.test(s),s)}
+          let a=await prompt(900),b=await prompt(910);out(116,/101 to pass/i.test(a)&&/91 to pass/i.test(b),a+' → '+b)
+          await p.evaluate(()=>LiveBoard.setRun(0,false));await p.close()
+          await join(q,'NoRun',false,'Test6043');await sleep(650);let s=await q.innerText('#live-you');out(117,/get ranked/i.test(s),s);await q.close()
+          })
+          
+          await attempt('layout',async()=>{
+          p=await page();await open(p);let fits=[]
+          for(let [width,height] of [[1366,768],[1024,600],[2560,1440],[1920,1080]]){
+          if(width===2560)await key('Enter')
+          await p.setViewportSize({width,height});await sleep(400)
+          let f=await ev(()=>{let box=document.querySelector('#game').getBoundingClientRect();return [Math.abs(box.width/box.height-672/744)<.03,...['#score','#lives','#pause-btn','#game'].map(id=>{let r=document.querySelector(id).getBoundingClientRect();return r.width>0&&r.left>=0&&r.right<=innerWidth&&r.bottom<=document.documentElement.scrollHeight})]})
+          fits.push(f.every(Boolean));if(width===1024||width===1920){out(width===1024?140:141,fits.every(Boolean),'Aspect ratio and reachable controls '+fits.join(', '));fits=[]}}
+          await p.close()
+          })
+          await attempt('guest',async()=>{
+          p=await page();await open(p);let initial=JSON.stringify(await board());await key('3');await key('Enter');await p.waitForFunction(()=>__game.game.score>=10,null,{timeout:15000})
+          let s=await ev(()=>__game.game.score);await ev(()=>{let {game,pac,ghosts}=__game;Object.assign(ghosts[0],{x:pac.x,y:pac.y,frightened:false,state:'normal'})});await p.waitForFunction(()=>__game.game.state===__game.STATE.GAME_OVER,null,{timeout:10000});await p.close();out(99,initial===JSON.stringify(await board()),'Guest score '+s+' before close; board unchanged '+(initial===JSON.stringify(await board())))
+          })
+          await attempt('live',async()=>{
+          let q=await page();await open(q);await scope(q);p=await page();await open(p);await join(p,'Will');await scope(p,'divot','hard');await key('Enter')
+          await p.waitForFunction(()=>__game.game.score>0,null,{timeout:15000});await key('p');await sleep(5000)
+          let card=()=>q.innerText('#live-runs'),s=await card(),value=await ev(()=>__game.game.score)
+          out(103,/Will/i.test(s)&&/hard/i.test(s)&&/divot/i.test(s)&&s.includes('1/8')&&s.includes(String(value)),s+'; actual '+value)
+          let count=()=>q.innerText('#live-runs-count'),n=[await count()]
+          let z=await page();await open(z);await join(z,'Alex');await scope(z,'park');await z.keyboard.press('Enter');await sleep(3800);await z.keyboard.press('p');await sleep(1800);n.push(await count());let cards=await card();out(112,/Alex/i.test(cards)&&/Will/i.test(cards)&&/park/i.test(cards)&&/divot/i.test(cards),cards)
+          await z.close();await sleep(18000);n.push(await count());out(102,n.join()==='1,2,1','Active counts '+n)
+          let t=Date.now();await p.close();await q.waitForFunction(()=>!document.querySelector('#live-runs').innerText.includes('Will')||document.querySelector('#live-runs-wrap').hidden,null,{timeout:20000}).catch(()=>{})
+          let gone=await q.evaluate(()=>document.querySelector('#live-runs-wrap').hidden||!document.querySelector('#live-runs').textContent.includes('Will'));out(104,gone,'Removed '+gone+' after '+(Date.now()-t)+' ms')
+          await q.close()
+          })
+          await attempt(112,async()=>{
+          let pages=await Promise.all(['Will','Alex'].map(async(n,i)=>{let q=await page();await open(q);await join(q,n);await scope(q,i?'park':'divot',i?'hard':'easy');return q}))
+          await Promise.all(pages.map(q=>q.keyboard.press('Enter')));await sleep(4100);await Promise.all(pages.map(q=>q.keyboard.press('p')));await sleep(5200)
+          let views=await Promise.all(pages.map(q=>q.innerText('#live-runs'))),scores=await Promise.all(pages.map(q=>q.evaluate(()=>__game.game.score)))
+          out(112,views.every(s=>/will/i.test(s)&&/alex/i.test(s)&&/divot · easy/i.test(s)&&/park · hard/i.test(s)&&scores.every(n=>s.includes(String(n)))),views[0]+'; scores '+scores);await Promise.all(pages.map(q=>q.close()))})
+          
+          await attempt(144,async()=>{
+          let q=await page();await open(q);await sleep(1200)
+          let ratios=async()=>{let img=require('pngjs').PNG.sync.read(await q.screenshot())
+          let pairs=await q.evaluate(()=>[...document.querySelectorAll('.label,#live-state')].filter(e=>['SCORE','LIVES','LIVE'].includes(e.innerText.trim().toUpperCase())).map(e=>{let b=e.getBoundingClientRect();return [e.innerText,Math.round(b.right-3),Math.round(b.top+1),getComputedStyle(e).color.match(/\d+/g).slice(0,3).map(Number)]}))
+          return pairs.map(([name,x,y,fg])=>{let i=(img.width*y+x)*4;return [name,ratio(fg,Array.from(img.data.slice(i,i+3)))]})}
+          let lum=a=>a.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],.05),ratio=(a,b)=>+(Math.max(lum(a),lum(b))/Math.min(lum(a),lum(b))).toFixed(2)
+          let m=await ratios();await q.keyboard.press('Enter');await sleep(3600);let a=await ratios()
+          let data=await q.evaluate(()=>{let ctx=document.querySelector('#game').getContext('2d'),old=ctx.fillText,pair;Quiz.ask(()=>{});ctx.fillText=function(s,x,y,...v){if(String(s).startsWith('2. '))pair=[ctx.fillStyle,Array.from(ctx.getImageData(x-3,y,1,1).data).slice(0,3)];return old.call(this,s,x,y,...v)};Quiz.draw(ctx,672,744,1.5);ctx.fillText=old;return pair})
+          let qr=ratio(data[0].slice(1).match(/../g).map(x=>parseInt(x,16)),data[1])
+          out(144,m.length===3&&a.length===3&&[...m,...a].every(v=>v[1]>=4.5)&&qr>=4.5,'Menu '+m+'; play '+a+'; answer '+qr);await q.close()})
+          await attempt('timing',async()=>{
+          let q=await page();await open(q);await scope(q);await join(q,'Will');await sleep(1200)
+          let presence=async()=>q.innerText('#live-online'),counts=[await presence()]
+          let w=await page();await open(w);await join(w,'Alex');await sleep(1100);counts.push(await presence());await q.keyboard.press('Enter');await sleep(3700);let card=await w.innerText('#live-runs');await w.close();await sleep(1900);counts.push(await presence())
+          out(111,counts.map(x=>parseInt(x)).join()==='1,2,1'&&/will/i.test(card)&&!/alex/i.test(card),'Footer '+counts+'; '+card)
+          await score('QA03',150);await sleep(1100)
+          let age=async()=>q.locator('#live-feed li').first().innerText(),early=await age()
+          let timer=(async()=>{await sleep(75000);let late=await age();out(105,/now/i.test(early)&&/1m/i.test(late),early+' → '+late)})()
+          await attempt(131,async()=>{
+          let stats=await q.evaluate(()=>new Promise(resolve=>{
+          let start=performance.now(),last=start,elapsed=0,n=0,stalls=0,was=false
+          function sample(now){let {game:g,STATE:S,startGame}=__game,play=g.state===S.PLAY&&!Quiz.active()&&!g.paused
+          if(play&&was){elapsed+=now-last;n++;if(now-last>500)stalls++}
+          if(Quiz.active())Quiz.confirm()
+          if(g.state===S.GAME_OVER)startGame()
+          last=now;was=play
+          if(elapsed>=30000||now-start>70000)resolve([Math.round(n*10000/elapsed)/10,stalls,Math.round(elapsed)])
+          else requestAnimationFrame(sample)}
+          requestAnimationFrame(sample)}))
+          out(131,stats[0]>=30&&stats[1]<2&&stats[2]>=30000,stats[0]+' fps; '+stats[1]+' stalls over 500 ms; '+stats[2]+' ms active')})
+          await timer;await q.close()
+          })
+          for(let [id,width,height] of [[138,390,844],[139,360,800]])await attempt(id,async()=>{
+          let q=await browser.newPage({hasTouch:true,isMobile:true,viewport:{width,height}});q.setDefaultTimeout(4500);await open(q)
+          await q.waitForFunction(()=>__game.menu.regions.some(r=>r.id==='play'))
+          let point=await q.evaluate(()=>{let c=document.querySelector('#game'),b=c.getBoundingClientRect(),r=__game.menu.regions.find(x=>x.id==='play');return [b.x+(r.x+r.w/2)*b.width/c.width,b.y+(r.y+r.h/2)*b.height/c.height]})
+          await q.touchscreen.tap(...point);await q.waitForFunction(()=>__game.game.state===__game.STATE.PLAY,null,{timeout:15000})
+          let swipe=await q.evaluate(()=>{let c=document.querySelector('#game');for(let [type,x] of [['touchstart',210],['touchend',125]])c.dispatchEvent(new TouchEvent(type,{changedTouches:[new Touch({identifier:1,target:c,clientX:x,clientY:250})],bubbles:true}));return __game.pac.next})
+          let pad=await q.isVisible('[data-dir=right]');if(pad)await q.tap('[data-dir=right]');let d=await q.evaluate(()=>__game.pac.next)
+          await q.setViewportSize({width:height,height:width});await q.tap('#board-btn');let visible=await q.isVisible('#gate-form')
+          out(id,pad&&visible&&d==='right'&&swipe==='left','Chrome '+width+'px; swipe '+swipe+'; pad '+d+'; board '+visible);await q.close()})
+          
+          await attempt('concurrent',async()=>{
+          let players=['Will','Alex','QA03','QA04','QA05']
+          for(let name of players)await reg(name)
+          let tabs=await Promise.all(players.map(async name=>{let q=await page();await open(q);await join(q,name);return q}))
+          let t=Date.now();await Promise.all(tabs.map(q=>q.keyboard.press('Enter')))
+          let first=await tabs[0].waitForFunction(()=>Number(document.querySelector('#live-runs-count').textContent)===5,null,{timeout:10000}).then(()=>Date.now()-t,()=>-1)
+          let summary=await Promise.all(tabs.map(q=>q.evaluate(()=>new Promise(resolve=>{
+          let start=performance.now(),last=start,active=0,stalls=0,peak=0
+          function step(now){let {game:g,STATE:S,startGame}=__game
+          if(g.state===S.PLAY&&!Quiz.active()){active+=now-last;if(now-last>500)stalls++;peak=Math.max(g.score,peak)}
+          if(Quiz.active())Quiz.confirm()
+          if(g.state===S.GAME_OVER)startGame()
+          last=now
+          if(active>=60000||now-start>115000)resolve([Math.round(active/1000),stalls,peak])
+          else requestAnimationFrame(step)}
+          requestAnimationFrame(step)}))))
+          out(132,first>0&&first<=5000&&summary.every(([s,n,v])=>s>=60&&n<2&&v>0),'Five visible after '+first+' ms. Seconds/stalls/peak '+summary.map(x=>x.join('/')).join(' '))
+          let [a,b,...others]=tabs;await Promise.all(others.map(q=>q.close()))
+          await a.evaluate(()=>{Quiz.reset();__game.startGame()});await sleep(4000)
+          await a.context().setOffline(true);await sleep(20000)
+          let stale=(await b.innerText('#live-runs')).includes('Will')
+          await a.context().setOffline(false)
+          await a.evaluate(()=>__game.startGame());await sleep(5800)
+          let back=(await b.innerText('#live-runs')).includes('Will')
+          out(133,!stale&&back,'Will visible offline '+stale+'; after reconnect and restart '+back)
+          await a.close();await b.close()
+          })
+          }finally{await browser.close()}
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'|Case|Check|Observation|\n|---|---|---|\n'+Object.entries(results).map(([i,[r,s]])=>'|T'+i+'|'+r+'|'+s+'|\n').join(''))
+          if(Object.values(results).some(([r])=>r==='Fail')||Array.from({length:144},(_,i)=>i+1).some(i=>![3,4,120,121,122,124,125,126,134,135,136,137,142,143].includes(i)&&!results[i]))process.exitCode=1
+          })().catch(e=>{console.error(e);process.exitCode=1})
+          JS
