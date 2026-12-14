@@ -159,6 +159,8 @@
   }
 
   function storedHigh(mapKey, mode) {
+    const personal = window.Leaderboard && Leaderboard.personalBest(mapKey, mode);
+    if (personal != null) return personal;
     const own = Number(localStorage.getItem(highKey(mapKey, mode)) || 0);
     if (own) return own;
     // carry over scores set before maps, and before modes, existed
@@ -626,7 +628,7 @@
     Sound.victory();
     if (game.score > game.high) {
       game.high = game.score;
-      localStorage.setItem(highKey(game.mapKey, diff().key), String(game.high));
+      if (!window.Accounts || !Accounts.current()) localStorage.setItem(highKey(game.mapKey, diff().key), String(game.high));
     }
     grantAchievements({ wonExtreme: game.difficulty === 'extreme', noHit: !game.hitThisLevel });
     const winKey = 'tt-burger-wins-' + game.mapKey + '-' + diff().key;
@@ -654,7 +656,7 @@
       renderModeButtons();
       if (game.score > game.high) {
         game.high = game.score;
-        localStorage.setItem(highKey(game.mapKey, diff().key), String(game.high));
+        if (!window.Accounts || !Accounts.current()) localStorage.setItem(highKey(game.mapKey, diff().key), String(game.high));
         updateHud();
       }
     } else {
@@ -1015,7 +1017,7 @@
         Sound.highScore();
       }
       game.high = game.score;
-      localStorage.setItem(highKey(game.mapKey, d.key), String(game.high));
+      if (!window.Accounts || !Accounts.current()) localStorage.setItem(highKey(game.mapKey, d.key), String(game.high));
     }
     updateHud();
     return total;
@@ -3959,6 +3961,11 @@
         currentMap().name + ' / ' + diff().name);
     });
   }
+
+  window.addEventListener('burger-account', function () {
+    game.high = storedHigh(game.mapKey, game.difficulty);
+    updateHud();
+  });
 
   // exposed for the smoke test / debugging in the console
   window.__game = { menu: menu, game: game, pac: pac, ghosts: ghosts, startGame: startGame, STATE: STATE, TILE: TILE, updateHud: updateHud, setDifficulty: setDifficulty, setMap: setMap, DIFFICULTIES: DIFFICULTIES };

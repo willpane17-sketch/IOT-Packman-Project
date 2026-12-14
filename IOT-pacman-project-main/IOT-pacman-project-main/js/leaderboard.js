@@ -27,45 +27,14 @@
   let backendLabel = LOCAL_LABEL;
   let backendBase = null;          // where the live stream is, when shared
 
-  function serverUrl() {
-    // ?server=http://host:port on the URL, or a value saved from last time
-    try {
-      const q = new URLSearchParams(location.search).get('server');
-      if (q) { localStorage.setItem('tt-burger-server', q); return q; }
-      return localStorage.getItem('tt-burger-server');
-    } catch (e) { return null; }
-  }
-
-  /**
-   * Work out where scores live. An explicit ?server= wins. Otherwise, if the
-   * page came over http it may have been served by server.js itself, so ask:
-   * a real answer means the board is shared, anything else means this machine
-   * only - which is also what an offline file:// copy always gets.
-   */
+  // Hosted accounts always belong to the origin serving the game.
   function resolveBackend() {
-    const explicit = serverUrl();
-    if (explicit) {
-      Accounts.useRemote(makeRemote(explicit));
-      backendBase = explicit;
-      backendLabel = 'Shared board · ' + explicit;
-      return Promise.resolve();
+    if (location.protocol === 'http:' || location.protocol === 'https:') {
+      backendBase = location.origin;
+      backendLabel = 'Shared board';
+      Accounts.useRemote(makeRemote(backendBase));
     }
-    if (location.protocol !== 'http:' && location.protocol !== 'https:') {
-      backendLabel = LOCAL_LABEL;
-      return Promise.resolve();
-    }
-    return fetch('api/leaderboard')
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (j) {
-        if (j && j.ok) {
-          Accounts.useRemote(makeRemote(location.origin));
-          backendBase = location.origin;
-          backendLabel = 'Shared board · ' + location.origin;
-        } else {
-          backendLabel = LOCAL_LABEL;
-        }
-      })
-      .catch(function () { backendLabel = LOCAL_LABEL; });
+    return Promise.resolve();
   }
 
   function makeRemote(base) {
@@ -151,7 +120,14 @@
     fail('');
     promise.then(function (r) {
       lock(false);
-      if (r && r.ok) { finish(); return; }
+      if (r && r.ok) {
+        el.pass.value = '';
+        if (!Accounts.isRemote()) { finish(); return; }
+        return restoreSession().then(function (ok) {
+          if (ok) finish();
+          else fail('SESSION UNAVAILABLE - ALLOW COOKIES AND SIGN IN');
+        });
+      }
       fail((r && r.error) || 'THAT DID NOT WORK');
     }).catch(function () {
       lock(false);
@@ -174,95 +150,44 @@
     const me = Accounts.current();
     el.who.hidden = false;
     el.who.textContent = me ? me.name : 'Guest · sign in';
-    el.who.title = me ? 'Signed in as ' + me.name + ' - click to sign out' : 'Click to sign in';
+    el.who.title = me ? 'Signed in as ' + me.name + ' - manage account' : 'Click to sign in';
     if (global.LiveBoard) LiveBoard.repaint();
   }
 
-  /* ---- quick join ------------------------------------------------------- */
-  /* Opening the shared link asks for a name and nothing else. Behind the
-     scenes it makes a normal account whose passcode is a random key kept in
-     this browser, so the player is on the board the moment they type a name
-     and is still them next time they open the link on this device. */
-
+  // Read legacy quick-join keys only for migration.
   const QUICK = 'tt-burger-quick';          // { name: key } made on this device
-  const SKIP = 'tt-burger-join-skip';
+  
 
   function quickKeys() {
     try { return JSON.parse(localStorage.getItem(QUICK) || '{}') || {}; } catch (e) { return {}; }
   }
-  function saveKey(name, key) {
-    const all = quickKeys();
-    all[name] = key;
-    try { localStorage.setItem(QUICK, JSON.stringify(all)); } catch (e) { /* no store */ }
+  let best = {};
+  let noticeTimer;
+  function notice(message, failure) {
+    const box = document.getElementById('save-status');
+    clearTimeout(noticeTimer);
+    box.textContent = message;
+    box.hidden = false;
+    noticeTimer = setTimeout(() => { box.hidden = true; }, failure ? 9000 : 3200);
   }
-  function newKey() {
-    const b = new Uint8Array(16);
-    crypto.getRandomValues(b);
-    return Array.from(b, function (x) { return x.toString(16).padStart(2, '0'); }).join('');
+  function syncBest() {
+    window.dispatchEvent(new Event('burger-account'));
   }
-
-  function joinFail(msg) { if (el.joinError) el.joinError.textContent = msg || ''; }
-
-  function showJoin(note) {
-    if (!el.join) return;
-    el.join.hidden = false;
-    joinFail('');
-    if (el.joinNote) el.joinNote.textContent = note || '';
-    setTimeout(function () { if (el.joinName) el.joinName.focus(); }, 50);
-  }
-
-  function hideJoin() { if (el.join) el.join.hidden = true; }
-
-  function quickJoin(name) {
-    name = String(name || '').trim();
-    const mine = quickKeys()[name];
-    // made on this device before? then it is a sign-in, not a new account
-    const attempt = mine
-      ? Accounts.signIn(name, mine).then(function (r) {
-        return r.ok ? r : Accounts.signUp(name, mine);   // the board was reset
-      })
-      : (function () {
-        const key = newKey();
-        return Accounts.signUp(name, key).then(function (r) {
-          if (r.ok) saveKey(name, key);
-          return r;
-        });
-      })();
-    return attempt.then(function (r) {
-      if (r && !r.ok && /TAKEN/.test(r.error || '')) {
-        r.error = 'THAT NAME IS TAKEN - TRY ANOTHER';
-      }
-      return r;
-    });
-  }
-
-  /**
-   * The free server forgets everyone when it restarts. A player who joined
-   * with a name is quietly put back; anyone else is asked to join again.
-   */
-  function checkSession() {
-    const me = Accounts.current();
-    if (!me) return Promise.resolve(false);
-    const key = quickKeys()[me.name];
-    if (key) {
-      return quickJoin(me.name).then(function (r) {
-        if (r.ok) return true;
-        Accounts.signOut();
-        return false;
-      });
-    }
-    return Accounts.table().then(function (rows) {
-      if (rows.some(function (r) { return r.name === me.name; })) return true;
+  async function restoreSession() {
+    const response = await fetch('/api/session', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Account service unavailable');
+    const session = await response.json();
+    if (session.ok) {
+      Accounts._enter(session.name);
+      best = session.best;
+    } else {
       Accounts.signOut();
-      return false;
-    }).catch(function () { return true; });
+      best = {};
+    }
+    syncBest();
+    return session.ok;
   }
 
-  /**
-   * Sign in. If that fails but this browser joined with that name (so it
-   * holds the name's hidden key), the typed passcode becomes the name's
-   * passcode from now on, and the player is signed in with it.
-   */
   function signInOrClaim(name, pass) {
     name = String(name || '').trim();
     return Accounts.signIn(name, pass).then(function (r) {
@@ -298,14 +223,6 @@
         scopeLabel: document.getElementById('gate-board-scope'),
         where: document.getElementById('gate-where'),
         who: document.getElementById('who'),
-        join: document.getElementById('join'),
-        joinForm: document.getElementById('join-form'),
-        joinName: document.getElementById('join-name'),
-        joinError: document.getElementById('join-error'),
-        joinNote: document.getElementById('join-note'),
-        joinGo: document.getElementById('join-go'),
-        joinSignIn: document.getElementById('join-signin'),
-        joinGuest: document.getElementById('join-guest'),
         boardBtn: document.getElementById('board-btn')
       };
       onReady = ready || null;
@@ -325,13 +242,13 @@
       }
       if (el.guest) {
         el.guest.addEventListener('click', function () {
-          Accounts.playAsGuest();
+          if (!Accounts.current()) Accounts.playAsGuest();
           finish();
         });
       }
       if (el.who) {
         el.who.addEventListener('click', function () {
-          if (Accounts.current()) Accounts.signOut();
+          
           Leaderboard.open();
         });
       }
@@ -344,77 +261,50 @@
         });
       }
       document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape' && el.join && !el.join.hidden) {
-          e.preventDefault();
-          if (el.joinGuest) el.joinGuest.click();
-          return;
-        }
         if (e.key === 'Escape' && Leaderboard.isOpen()) {
           e.preventDefault();
           Leaderboard.close();
         }
       });
 
-      if (el.joinForm) {
-        el.joinForm.addEventListener('submit', function (e) {
-          e.preventDefault();
-          if (busy) return;
-          busy = true;
-          el.joinGo.disabled = true;
-          joinFail('');
-          quickJoin(el.joinName.value).then(function (r) {
-            busy = false;
-            el.joinGo.disabled = false;
-            if (r && r.ok) { hideJoin(); finish(); return; }
-            joinFail((r && r.error) || 'THAT DID NOT WORK');
-          }).catch(function () {
-            busy = false;
-            el.joinGo.disabled = false;
-            joinFail('CANNOT REACH THE SERVER - TRY AGAIN');
-          });
-        });
-      }
-      if (el.joinSignIn) {
-        el.joinSignIn.addEventListener('click', function () { hideJoin(); Leaderboard.open(); });
-      }
-      if (el.joinGuest) {
-        el.joinGuest.addEventListener('click', function () {
-          try { sessionStorage.setItem(SKIP, '1'); } catch (e) { /* */ }
-          hideJoin();
-        });
-      }
-
-      // The game is never held behind this. A first-time player lands on the
-      // menu and can press Play; signing in is a button, not a gate, so the
-      // leaderboard stays entirely optional.
-      Accounts.restore();
-      finish();
-      return resolveBackend().then(function () {
-        // a saved sign-in could only be checked against this browser before
-        // the server was found; now it is known, pick the session back up
-        if (Accounts.isRemote() && !Accounts.current()) Accounts.restore();
-        if (el.where) el.where.textContent = backendLabel;
-        if (!Accounts.isRemote()) {
-          updateWho();
-          if (global.LiveBoard) LiveBoard.connect(null);
-          return;
-        }
-        // on the shared link: make sure this player is really on the board,
-        // and ask anyone who is not for a name straight away
-        const had = !!Accounts.current();
-        return checkSession().then(function (ok) {
-          updateWho();
-          if (global.LiveBoard) LiveBoard.connect(backendBase);
-          let skipped = false;
-          try { skipped = sessionStorage.getItem(SKIP) === '1'; } catch (e) { /* */ }
-          if (!ok && (had || !skipped)) {
-            showJoin(had ? 'The board was reset - join again to get back on it' : '');
+      document.getElementById('logout').onclick = async function () {
+        try {
+          if (Accounts.isRemote()) {
+            const res = await fetch('/api/logout', { method: 'POST' });
+            if (!res.ok || !(await res.json()).ok) throw new Error();
           }
-        });
+          Accounts.signOut();
+          best = {};
+          syncBest();
+          updateWho();
+          Leaderboard.open();
+        } catch { notice('Sign out failed. Please retry.', true); }
+      };
+      return resolveBackend().then(async function () {
+        let signedIn = false;
+        if (Accounts.isRemote()) {
+          try { signedIn = await restoreSession(); }
+          catch { notice('Cannot load your account. Reconnect and reload.', true); }
+        } else signedIn = !!Accounts.restore();
+        finish();
+        if (el.where) el.where.textContent = backendLabel;
+        if (global.LiveBoard) LiveBoard.connect(backendBase);
+        if (!signedIn) Leaderboard.open();
       });
     },
 
+    personalBest: function (map, mode) {
+      return Accounts.isRemote() && Accounts.current() ? best[map + '|' + mode] || 0 : null;
+    },
+
     open: function () {
+      const signed = !!Accounts.current();
+      el.form.hidden = signed;
+      document.getElementById('logout').hidden = !signed;
+      el.guest.textContent = signed ? 'Back to game' : 'Play as guest (no shared scores)';
+      el.gate.querySelector('.gate-sub').textContent = signed
+        ? 'Signed in as ' + Accounts.current().name
+        : 'Sign in to restore your scores. New here? Enter a name and passcode and select Create account.';
       if (!el.gate) return;
       el.gate.hidden = false;
       fail('');
@@ -434,7 +324,7 @@
     },
 
     isOpen: function () {
-      return !!((el.gate && !el.gate.hidden) || (el.join && !el.join.hidden));
+      return !!(el.gate && !el.gate.hidden);
     },
 
     setScope: setScope,
@@ -444,6 +334,14 @@
     submit: function (score, map, mode, won) {
       if (!Accounts.current()) return Promise.resolve({ ok: false });
       return Accounts.submit(score, map, mode, won).then(function (r) {
+        if (!r.ok) {
+          notice('Score not saved. ' + (r.error || 'Check your connection.'), true);
+          return r;
+        }
+        const slot = map + '|' + mode;
+        best[slot] = Math.max(best[slot] || 0, score);
+        notice(r.pb ? 'New personal best saved' : 'Run saved');
+        syncBest();
         refresh();
         if (global.LiveBoard) LiveBoard.refresh();
         return r;

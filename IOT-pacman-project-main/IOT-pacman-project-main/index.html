@@ -8,44 +8,31 @@
 <link rel="icon" href="assets/icon.png">
 <link rel="stylesheet" href="css/fonts.css">
 <link rel="stylesheet" href="css/style.css">
+<style>
+#gate [hidden], #save-status[hidden] { display:none!important }
+#gate .gate-card { max-height:92dvh; overflow:auto }
+#gate .gate-sub, #gate .gate-warn { line-height:1.5 }
+</style>
 </head>
 <body>
   <canvas id="backdrop" aria-hidden="true"></canvas>
 
-  <!-- opening the shared link: one box, a name, and you are on the board -->
-  <div class="gate join" id="join" hidden>
-    <div class="gate-card join-card">
-      <span class="join-live"><span class="dot"></span>Live leaderboard</span>
-      <h2>What's your name?</h2>
-      <p class="gate-sub" id="join-note"></p>
-      <form id="join-form" autocomplete="off">
-        <input id="join-name" name="name" type="text" maxlength="14" required
-               spellcheck="false" placeholder="2-14 letters or numbers" aria-label="Player name">
-        <p class="gate-error" id="join-error" role="alert"></p>
-        <button type="submit" id="join-go" class="primary join-go">Join the board &amp; play</button>
-      </form>
-      <div class="join-alt">
-        <button type="button" id="join-signin" class="gate-guest">I have a passcode - sign in</button>
-        <button type="button" id="join-guest" class="gate-guest">Play as guest (no scores)</button>
-      </div>
-    </div>
-  </div>
-
+  <div id="save-status" role="status" hidden style="position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);background:#08241e;color:white;padding:12px;z-index:9999"></div>
   <!-- the sign-in gate; hidden the moment somebody is in -->
   <div class="gate" id="gate" hidden>
     <div class="gate-card">
       <h2>Burger Munch</h2>
-      <p class="gate-sub">Optional &mdash; only needed to appear on the leaderboard</p>
+      <p class="gate-sub">Sign in to restore your scores. New here? Choose a name and passcode, then select Create account.</p>
 
-      <form id="gate-form" autocomplete="off">
+      <form id="gate-form">
         <label for="gate-name">Player name</label>
         <input id="gate-name" name="name" type="text" maxlength="14" required
-               autocapitalize="characters" spellcheck="false" placeholder="2-14 characters">
+               autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="2-14 characters">
 
         <label for="gate-pass">Passcode</label>
-        <input id="gate-pass" name="pass" type="password" minlength="4" required
+        <input id="gate-pass" autocomplete="current-password" name="pass" type="password" minlength="4" required
                placeholder="at least 4 characters">
-        <p class="gate-warn">Not a real account &mdash; do not reuse a password you use elsewhere.</p>
+        <p class="gate-warn">Use a unique game passcode. Joined with just a name? Set a passcode on your original device by entering it here and selecting Sign in.</p>
 
         <p class="gate-error" id="gate-error" role="alert"></p>
 
@@ -55,8 +42,9 @@
         </div>
       </form>
 
-      <button type="button" id="gate-guest" class="gate-guest">Back to the game &mdash; play without an account</button>
+      <button type="button" id="gate-guest" class="gate-guest">Play as guest (no shared scores)</button>
 
+      <button type="button" class="gate-guest" id="logout" hidden>Sign out</button>
       <div class="gate-board">
         <h3>Leaderboard <span id="gate-board-scope"></span></h3>
         <ol id="gate-board-list"><li class="empty">No scores yet</li></ol>

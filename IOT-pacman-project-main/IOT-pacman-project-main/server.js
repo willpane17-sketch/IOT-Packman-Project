@@ -25,7 +25,15 @@ const crypto = require('crypto');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = __dirname;
-const STORE = path.join(ROOT, 'leaderboard.json');
+const dir = path.resolve(process.env.BURGER_DATA_DIR || ROOT);
+if (process.env.BURGER_DATA_DIR && (dir === ROOT || dir.startsWith(ROOT + path.sep))) {
+  throw new Error('Mount BURGER_DATA_DIR outside the served game folder');
+}
+if (process.env.RENDER && !process.env.BURGER_DATA_DIR) {
+  throw new Error('Set BURGER_DATA_DIR to a persistent disk before launching on Render');
+}
+fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+const STORE = path.join(dir, 'leaderboard.json');
 
 const NAME_RE = /^[A-Za-z0-9 _-]{2,14}$/;
 const PASS_MIN = 4;
@@ -34,48 +42,68 @@ const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 };
 
 /* ---- storage ---------------------------------------------------------- */
 
-let data = { players: {} };
-try {
-  if (fs.existsSync(STORE)) data = JSON.parse(fs.readFileSync(STORE, 'utf8'));
-  if (!data || typeof data !== 'object' || !data.players) data = { players: {} };
-} catch (e) {
-  console.error('Could not read ' + STORE + ', starting empty:', e.message);
-  data = { players: {} };
+const existing = fs.existsSync(STORE);
+let data = existing ? JSON.parse(fs.readFileSync(STORE, 'utf8')) : { players: {} };
+function validateBoard() {
+  if (!data || !data.players || typeof data.players !== 'object' || Array.isArray(data.players))
+    throw new Error('Invalid leaderboard. Restore a valid backup before starting.');
+  Object.setPrototypeOf(data.players, null);
 }
-
-let saveQueued = false;
+validateBoard();
 function save() {
-  if (saveQueued) return;
-  saveQueued = true;
-  setTimeout(function () {
-    saveQueued = false;
-    const tmp = STORE + '.tmp';
-    try {
-      fs.writeFileSync(tmp, JSON.stringify(data, null, 1));
-      fs.renameSync(tmp, STORE);           // atomic, so a crash cannot truncate it
-    } catch (e) {
-      console.error('Could not save:', e.message);
-    }
-    cloudSave();
-  }, 250);
+  const tmp = STORE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600, flush: true });
+  fs.renameSync(tmp, STORE);
 }
 
-/* ---- cloud copy -------------------------------------------------------- */
-/* Free hosts (Render's free plan) wipe the disk on every restart, which
-   would wipe every account with it. Given a GitHub token in GIST_TOKEN, the
-   board is also kept in a secret gist on that account: read back when the
-   server starts, written a few seconds after anything changes. Without a
-   token nothing here runs and it works exactly as before. */
+// A successful response must correspond to a committed change.
+function commitPlayer(res, name, player) {
+  const previous = data.players[name];
+  data.players[name] = player;
+  try { save(); return true; }
+  catch (err) {
+    if (previous) data.players[name] = previous;
+    else delete data.players[name];
+    console.error('Save failed', err.code);
+    send(res, 503, { ok: false, error: 'SAVE FAILED - TRY AGAIN' });
+    return false;
+  }
+}
 
+const ttl = 30 * 86400;
+function digest(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+function sessionId(req) {
+  const match = /(?:^|; *)bm_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '');
+  return match && digest(match[1]);
+}
+function user(req) {
+  const id = sessionId(req);
+  if (!id) return null;
+  return Object.keys(data.players).find(name =>
+    (data.players[name].sessions || []).some(s => s.id === id && s.until > Date.now()));
+}
+function cookie(req, res, token) {
+  const secure = process.env.RENDER || req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
+  res.setHeader('Set-Cookie', 'bm_session=' + token + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' +
+    (token ? ttl : 0) + (secure ? '; Secure' : ''));
+}
+function enter(req, res, name, p) {
+  const token = crypto.randomBytes(32).toString('hex');
+  const sessions = (p.sessions || []).filter(s => s.until > Date.now()).slice(-9);
+  sessions.push({ id: digest(token), until: Date.now() + ttl * 1000 });
+  if (!commitPlayer(res, name, { ...p, sessions })) return false;
+  cookie(req, res, token);
+  return true;
+}
+
+// Optional one-time import of the previous board into an empty disk.
 const GIST_TOKEN = process.env.GIST_TOKEN || '';
 const GIST_API = process.env.GIST_API || 'https://api.github.com';
 const GIST_DESC = 'Burger Munch leaderboard (saved by server.js)';
 const GIST_FILE = 'burger-munch-leaderboard.json';
 let gistId = process.env.GIST_ID || null;
-let cloudTimer = null;
-let cloudBusy = false;
-let cloudAgain = false;
-
 function gh(method, url, body) {
   return fetch(GIST_API + url, {
     method: method,
@@ -104,61 +132,18 @@ async function findGist() {
   return null;
 }
 
-async function cloudLoad() {
-  if (!GIST_TOKEN) {
-    console.log('No GIST_TOKEN set: accounts are kept on this disk only.');
-    return;
-  }
-  try {
+async function initialise() {
+  if (!existing && GIST_TOKEN) {
     const id = await findGist();
-    if (!id) { console.log('No saved board on GitHub yet - one will be made.'); return; }
+    if (!id) throw new Error('No legacy board found. Verify GIST_ID before starting.');
     const g = await gh('GET', '/gists/' + id);
     const f = g.files[GIST_FILE];
-    let text = f && f.content;
-    if (f && f.truncated && f.raw_url) text = await (await fetch(f.raw_url)).text();
-    const saved = JSON.parse(text || '{}');
-    if (saved && saved.players) {
-      // keep anyone already on this disk too, preferring their better scores
-      Object.keys(data.players).forEach(function (name) {
-        if (!saved.players[name]) saved.players[name] = data.players[name];
-      });
-      data = saved;
-      console.log('Loaded ' + Object.keys(data.players).length + ' players from GitHub.');
-    }
-  } catch (e) {
-    console.error('Could not load the board from GitHub:', e.message);
+    if (!f || f.truncated) throw new Error('Import a complete leaderboard.json manually.');
+    data = JSON.parse(f.content);
+    validateBoard();
   }
+  save();
 }
-
-function cloudSave() {
-  if (!GIST_TOKEN) return;
-  clearTimeout(cloudTimer);
-  cloudTimer = setTimeout(cloudWrite, 3000);     // batch bursts of changes
-}
-
-async function cloudWrite() {
-  if (cloudBusy) { cloudAgain = true; return; }
-  cloudBusy = true;
-  try {
-    const files = {};
-    files[GIST_FILE] = { content: JSON.stringify(data) };
-    const id = await findGist();
-    if (id) {
-      await gh('PATCH', '/gists/' + id, { files: files });
-    } else {
-      const g = await gh('POST', '/gists', { description: GIST_DESC, public: false, files: files });
-      gistId = g.id;
-      console.log('Made a secret gist to keep the board in: ' + gistId);
-    }
-  } catch (e) {
-    console.error('Could not save the board to GitHub:', e.message);
-    cloudTimer = setTimeout(cloudWrite, 30000);  // try again later
-  }
-  cloudBusy = false;
-  if (cloudAgain) { cloudAgain = false; cloudSave(); }
-}
-
-/* ---- passcodes -------------------------------------------------------- */
 
 function hash(pass, salt) {
   return new Promise(function (resolve, reject) {
@@ -236,7 +221,7 @@ function serveFile(req, res) {
   if (rel === '/showcase' || rel === '/showcase/') rel = '/showcase.html';
   const full = path.join(ROOT, path.normalize(rel));
   // never serve outside the game folder, and never the score file
-  if (!full.startsWith(ROOT + path.sep) || path.basename(full) === 'leaderboard.json') {
+  if (!full.startsWith(ROOT + path.sep) || path.basename(full).startsWith('leaderboard.json')) {
     send(res, 404, { ok: false, error: 'not found' });
     return;
   }
@@ -375,6 +360,23 @@ const server = http.createServer(function (req, res) {
     return;
   }
 
+  if (url === '/api/session' && req.method === 'GET') {
+    const name = user(req);
+    send(res, 200, name ? { ok: true, name, best: data.players[name].best || {} } : { ok: false });
+    return;
+  }
+  if (url === '/api/logout' && req.method === 'POST') {
+    const name = user(req);
+    if (name) {
+      const p = data.players[name];
+      if (!commitPlayer(res, name, { ...p, sessions: p.sessions.filter(s => s.id !== sessionId(req)) })) return;
+      endRun(name);
+    }
+    cookie(req, res, '');
+    send(res, 200, { ok: true });
+    return;
+  }
+
   if (url === '/api/register' && req.method === 'POST') {
     readBody(req).then(function (b) {
       const name = String(b.name || '').trim();
@@ -384,8 +386,8 @@ const server = http.createServer(function (req, res) {
       if (data.players[name]) return send(res, 200, { ok: false, error: 'THAT NAME IS TAKEN' });
       const salt = crypto.randomBytes(16).toString('hex');
       hash(pass, salt).then(function (h) {
-        data.players[name] = { salt: salt, hash: h, best: {}, wins: 0, played: 0, created: Date.now() };
-        save();
+        if (data.players[name]) return send(res, 200, { ok: false, error: 'THAT NAME IS TAKEN' });
+        if (!enter(req, res, name, { salt, hash: h, best: {}, wins: 0, played: 0, created: Date.now() })) return;
         console.log('new player:', name);
         const joined = { type: 'join', name: name, at: Date.now() };
         recent.unshift(joined);
@@ -411,6 +413,9 @@ const server = http.createServer(function (req, res) {
           return send(res, 200, { ok: false, error: 'NAME OR PASSCODE IS WRONG' });
         }
         clearFailures(ip);
+        const latest = data.players[name];
+        if (!sameHash(h, latest.hash)) return send(res, 401, { ok: false, error: 'SIGN IN AGAIN' });
+        if (!enter(req, res, name, latest)) return;
         broadcast('player', { type: 'signin', name: name, at: Date.now() });
         send(res, 200, { ok: true });
       });
@@ -436,9 +441,9 @@ const server = http.createServer(function (req, res) {
         clearFailures(ip);
         const fresh = crypto.randomBytes(16).toString('hex');
         return hash(next, fresh).then(function (h2) {
-          p.salt = fresh;
-          p.hash = h2;
-          save();
+          const latest = data.players[name];
+          if (latest.hash !== p.hash) return send(res, 409, { ok: false, error: 'SIGN IN AGAIN' });
+          if (!commitPlayer(res, name, { ...latest, salt: fresh, hash: h2, sessions: [] })) return;
           send(res, 200, { ok: true });
         });
       });
@@ -449,6 +454,7 @@ const server = http.createServer(function (req, res) {
   if (url === '/api/run' && req.method === 'POST') {
     readBody(req).then(function (b) {
       const name = String(b.name || '').trim();
+      if (!name || name !== user(req)) return send(res, 401, { ok: false, error: 'SIGN IN AGAIN' });
       if (!data.players[name]) return send(res, 200, { ok: false, error: 'NO SUCH PLAYER' });
       if (b.ended) { endRun(name); return send(res, 200, { ok: true }); }
       const num = function (v, max) { v = Math.round(Number(v)); return Number.isFinite(v) && v >= 0 ? Math.min(v, max) : 0; };
@@ -473,8 +479,9 @@ const server = http.createServer(function (req, res) {
   if (url === '/api/score' && req.method === 'POST') {
     readBody(req).then(function (b) {
       const name = String(b.name || '').trim();
+      if (!name || name !== user(req)) return send(res, 401, { ok: false, error: 'SIGN IN AGAIN' });
       const score = Number(b.score);
-      const p = data.players[name];
+      const p = structuredClone(data.players[name]);
       if (!p) return send(res, 200, { ok: false, error: 'NO SUCH PLAYER' });
       if (!Number.isFinite(score) || score < 0 || score > 100000000) {
         return send(res, 200, { ok: false, error: 'BAD SCORE' });
@@ -489,7 +496,7 @@ const server = http.createServer(function (req, res) {
       if (b.won) p.wins = (p.wins || 0) + 1;
       p.played = (p.played || 0) + 1;
       p.last = Date.now();
-      save();
+      if (!commitPlayer(res, name, p)) return;
       const board = rows(map, mode).filter(function (r) { return r.score > 0; });
       const rank = board.findIndex(function (r) { return r.name === name; }) + 1;
       const run = { name: name, score: points, map: map, mode: mode, won: !!b.won,
@@ -507,10 +514,11 @@ const server = http.createServer(function (req, res) {
   serveFile(req, res);
 });
 
-cloudLoad().then(function () { server.listen(PORT, function () {
+initialise().then(function () { server.listen(PORT, function () {
   console.log('Burger Munch leaderboard running.');
   console.log('  On this machine:  http://localhost:' + PORT);
-  const nets = require('os').networkInterfaces();
+  let nets = {};
+  try { nets = require('os').networkInterfaces(); } catch { /* restricted runtime */ }
   Object.keys(nets).forEach(function (n) {
     (nets[n] || []).forEach(function (a) {
       if (a.family === 'IPv4' && !a.internal) {
@@ -522,10 +530,3 @@ cloudLoad().then(function () { server.listen(PORT, function () {
 });
 });
 
-// Render stops the server on every redeploy; get the last changes to GitHub first
-process.on('SIGTERM', function () {
-  if (!GIST_TOKEN || !cloudTimer) process.exit(0);
-  clearTimeout(cloudTimer);
-  cloudWrite().finally(function () { process.exit(0); });
-  setTimeout(function () { process.exit(0); }, 8000).unref();
-});
