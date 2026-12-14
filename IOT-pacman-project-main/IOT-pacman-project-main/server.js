@@ -9,7 +9,7 @@
    http://<that machine>:3000 - same origin, nothing to configure.
 
    No dependencies: Node's own modules only. Accounts are stored in
-   leaderboard.json beside this file, with passcodes kept as a scrypt hash
+   leaderboard.json in BURGER_DATA_DIR, with passcodes kept as a scrypt hash
    and a per-account salt, never in the clear.
 
    This is a classroom leaderboard on a trusted network. It speaks plain HTTP,
@@ -101,7 +101,6 @@ function enter(req, res, name, p) {
 // Optional one-time import of the previous board into an empty disk.
 const GIST_TOKEN = process.env.GIST_TOKEN || '';
 const GIST_API = process.env.GIST_API || 'https://api.github.com';
-const GIST_DESC = 'Burger Munch leaderboard (saved by server.js)';
 const GIST_FILE = 'burger-munch-leaderboard.json';
 let gistId = process.env.GIST_ID || null;
 function gh(method, url, body) {
@@ -505,7 +504,7 @@ const server = http.createServer(function (req, res) {
       if (recent.length > RECENT_MAX) recent.length = RECENT_MAX;
       endRun(name);
       broadcast('score', run);
-      send(res, 200, { ok: true, pb: pb, rank: rank || null });
+      send(res, 200, { ok: true, pb: pb, rank: rank || null, best: p.best[slot] });
     }).catch(function () { send(res, 400, { ok: false, error: 'BAD REQUEST' }); });
     return;
   }

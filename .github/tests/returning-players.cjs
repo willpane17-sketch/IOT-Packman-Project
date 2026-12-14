@@ -87,6 +87,26 @@ async function stop() {
   assert.equal(await guest.innerText('#highscore'),'000000');
   assert.equal((await guest.request.post(base+'/api/score',{data:{name,score:1,map:'tilted',mode:'easy'}})).status(),401);
   assert.equal(fs.readFileSync(path.join(folder,'leaderboard.json'),'utf8').includes(pass),false);
+  const legacy=await open();
+  const legacyKey='old-device-test-key';
+  const oldName='OldPlayer';
+  const created=await legacy.request.post(base+'/api/register',{data:{name:oldName,pass:legacyKey}});
+  assert.ok((await created.json()).ok);
+  const saved=await legacy.request.post(base+'/api/score',{data:{name:oldName,score:7230,map:'tilted',mode:'easy'}});
+  assert.ok((await saved.json()).ok);
+  await legacy.request.post(base+'/api/logout');
+  await legacy.evaluate(([n,k])=>localStorage.setItem('tt-burger-quick',JSON.stringify({[n]:k})),[oldName,legacyKey]);
+  await legacy.fill('#gate-name',oldName);
+  await legacy.fill('#gate-pass','new-game-phrase');
+  await legacy.click('#gate-in');
+  await legacy.waitForFunction(()=>document.querySelector('#who').innerText==='OldPlayer');
+  await legacy.close();
+  const returning=await open();
+  await returning.fill('#gate-name',oldName);
+  await returning.fill('#gate-pass','new-game-phrase');
+  await returning.click('#gate-in');
+  await returning.waitForFunction(()=>document.querySelector('#highscore').innerText==='007230');
+  console.log('PASS legacy quick join converted to reusable passcode, old best restored');
   assert.deepEqual(errors,[]);
   console.log('PASS guest separation and credential storage');
 })().catch(e=>{ console.error(e); process.exitCode=1; }).finally(async()=>{

@@ -248,7 +248,6 @@
       }
       if (el.who) {
         el.who.addEventListener('click', function () {
-          
           Leaderboard.open();
         });
       }
@@ -332,14 +331,16 @@
 
     /** Called when a run ends. */
     submit: function (score, map, mode, won) {
-      if (!Accounts.current()) return Promise.resolve({ ok: false });
+      const player = Accounts.current();
+      if (!player) return Promise.resolve({ ok: false });
       return Accounts.submit(score, map, mode, won).then(function (r) {
+        if (player !== Accounts.current()) return r;
         if (!r.ok) {
           notice('Score not saved. ' + (r.error || 'Check your connection.'), true);
           return r;
         }
         const slot = map + '|' + mode;
-        best[slot] = Math.max(best[slot] || 0, score);
+        best[slot] = Math.max(best[slot] || 0, r.best || score);
         notice(r.pb ? 'New personal best saved' : 'Run saved');
         syncBest();
         refresh();
