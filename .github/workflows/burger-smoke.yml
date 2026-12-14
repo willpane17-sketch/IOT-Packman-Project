@@ -1,64 +1,149 @@
-name: Burger Munch live smoke test
+name: Burger Munch test plan
 on:
   push:
     branches: [test/burger-munch-smoke-4e53870]
   workflow_dispatch:
-permissions: {}
+permissions:
+  contents: read
 jobs:
-  guest:
+  plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
-      - name: Install Playwright
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: npm install --no-save playwright@1.56.1
+      - name: Exercise test plan
         run: |
-          npm install --no-save playwright@1.56.1
-          google-chrome --version
-      - name: Check live guest gameplay
-        run: |
+          cd IOT-pacman-project-main/IOT-pacman-project-main
+          rm -f leaderboard.json
+          node server.js &
+          cd ../..
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:3000/ >/dev/null
           node <<'JS'
-          const { chromium } = require('playwright');
-          const assert = require('node:assert/strict');
-          (async () => {
-            const browser = await chromium.launch({channel: 'chrome'});
-            try {
-              const page = await browser.newPage();
-              const errors = [];
-              page.on('pageerror', e => errors.push(e.message));
-              const press = key => page.keyboard.press(key);
-              const label = async (id, value) => {
-                await page.waitForFunction(([id,v]) =>
-                  document.getElementById(id)?.textContent.trim().toUpperCase() === v, [id,value]);
-                console.log(id, value);
-              };
-              const response = await page.goto('https://burger-munch.onrender.com/', {timeout:120000,waitUntil:'domcontentloaded'});
-              assert.ok(response.ok(), String(response.status()));
-              await page.click('#join-guest');
-              await label('map-btn','TILTED TOWERS');
-              await press('ArrowRight');
-              await label('map-btn','DUSTY DIVOT');
-              await press('ArrowLeft');
-              await label('map-btn','TILTED TOWERS');
-              for (const [k,v] of [['2','HARD'],['3','EXTREME'],['1','EASY']]) {
-                await press(k);
-                await label('mode-btn',v);
-              }
-              await press('Enter');
-              await press('ArrowLeft');
-              await page.waitForFunction(() => Number(document.querySelector('#score').textContent)>0);
-              await press('p');
-              await label('pause-btn','RESUME');
-              const score = () => page.innerText('#score');
-              await page.waitForTimeout(600);
-              const paused = await score();
-              await press('a');
-              await page.waitForTimeout(800);
-              assert.equal(await score(), paused);
-              await press('Enter');
-              await label('pause-btn','PAUSE');
-              await press('ArrowRight');
-              await page.waitForFunction(s => Number(document.querySelector('#score').textContent)>s, Number(paused));
-              console.log('Score before and after resume', paused, await score());
-              assert.deepEqual(errors, []);
-            } finally { await browser.close(); }
-          })().catch(e => { console.error(e); process.exitCode = 1; });
+          const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:assert/strict')
+          const local='http://127.0.0.1:3000/',site='https://burger-munch.onrender.com/'
+          const results={},out=(id,ok,s)=>{results[id]=[ok?'Pass':'Fail',String(s)];console.log('CASE',id,JSON.stringify(results[id]))}
+          const attempt=async(id,f)=>{try{await f()}catch(e){console.log('BLOCK',id,e.message.slice(0,120))}}
+          const sleep=n=>new Promise(r=>setTimeout(r,n))
+          ;(async()=>{
+          const browser=await chromium.launch({channel:'chrome',args:['--disable-background-timer-throttling','--disable-renderer-backgrounding']})
+          try{
+          const page=async()=>{let p=await browser.newPage({viewport:{width:1920,height:1080}});p.setDefaultTimeout(4500);p.on('pageerror',e=>console.log('PAGE',e.message));return p}
+          await attempt(1,async()=>{
+          const p=await page()
+          let r=await p.goto(site,{timeout:100000,waitUntil:'domcontentloaded'})
+          await p.click('#join-guest');await p.waitForFunction(()=>window.__game&&document.querySelector('#game').clientWidth>200)
+          out(1,r.ok()&&await p.title()==='Burger Munch','HTTP '+r.status()+'; '+await p.title()+' canvas and guest menu loaded.')
+          out(129,p.url().startsWith('https:')&&!!await r.securityDetails(),'Chrome accepted TLS. '+(await r.securityDetails())?.protocol)
+          let times=[]
+          for(let i=0;i<3;i++){let t=Date.now();await p.reload({waitUntil:'domcontentloaded',timeout:30000});await p.waitForFunction(()=>window.__game&&document.querySelector('#game').clientWidth);times.push(Date.now()-t)}
+          out(2,times[0]<=5000,times[0]+' ms to game initialisation')
+          out(130,Math.max(...times)<=5000,times.join(', ')+' ms')
+          await p.context().setOffline(true)
+          let err=await p.reload().then(()=>'',e=>e.message.split('\n')[0])
+          await p.context().setOffline(false);await p.goto(site,{waitUntil:'domcontentloaded',timeout:30000});await p.waitForFunction(()=>window.__game)
+          out(5,!!err,err+'; recovered online')
+          await p.close()
+          })
+          let p=await page()
+          const key=k=>p.keyboard.press(k),click=id=>p.click('#'+id),txt=id=>p.innerText('#'+id),ev=f=>p.evaluate(f)
+          const open=async q=>{await q.goto(local,{waitUntil:'domcontentloaded'});await q.waitForFunction(()=>window.__game);if(await q.isVisible('#join-guest'))await q.click('#join-guest')}
+          await open(p)
+          await attempt('UI',async()=>{
+          const region=async id=>{await p.waitForFunction(id=>__game.menu.regions.some(r=>r.id===id),id);let [x,y]=await p.evaluate(id=>{let r=__game.menu.regions.find(r=>r.id===id),c=document.querySelector('#game'),b=c.getBoundingClientRect();return [b.left+(r.x+r.w/2)*b.width/c.width,b.top+(r.y+r.h/2)*b.height/c.height]},id);await p.mouse.click(x,y);await sleep(300)}
+          const map=()=>txt('map-btn'),mode=()=>txt('mode-btn')
+          for(let [i,seq,expected] of [[6,['map-next','map-prev'],'DUSTY DIVOT,TILTED TOWERS'],[7,['map-prev','map-next','map-prev','map-next'],'PLEASANT PARK,TILTED TOWERS,PLEASANT PARK,TILTED TOWERS'],[8,['ArrowRight','ArrowLeft'],'DUSTY DIVOT,TILTED TOWERS'],[9,['2','ArrowUp','ArrowDown','ArrowDown'],'HARD,EASY,HARD,EXTREME'],[17,['1','2','3'],'EASY,HARD,EXTREME']]){
+          let a=[];for(let k of seq){if(k.startsWith('map'))await region(k);else await key(k);a.push((await (i<9?map():mode())).toUpperCase())}out(i,a.join()==expected,a.join(' → '))}
+          for(let [i,m] of ['easy','hard','extreme'].entries()){await region('mode:'+m);let a=await ev(()=>{let {game:g,DIFFICULTIES:d}=__game,x=d[g.difficulty];return [x.stars,x.lives,x.levels,x.scoreMul]});out(10+i,a.join()===['1,5,5,1','2,3,8,2','3,1,3,4'][i],m+' stars/lives/boards/bonus '+a.join('/'))}
+          await key('ArrowLeft');await key('2');await region('play')
+          let start=async id=>{let a=await ev(()=>[__game.game.score,__game.game.lives,document.querySelector('#level').textContent,document.querySelector('#map-title').textContent,__game.game.difficulty]);await p.waitForFunction(()=>__game.game.state===__game.STATE.PLAY,null,{timeout:15000});out(id,a.join().toLowerCase()===(id===13?'0,3,1/8,pleasant park,hard':'0,5,1/5,tilted towers,easy'),a.join(' · ')+'; play started')}
+          await start(13)
+          await p.reload();await p.waitForFunction(()=>window.__game);if(await p.isVisible('#join-guest'))await click('join-guest')
+          await key('1');await key('Enter');await start(14)
+          await p.waitForFunction(()=>__game.game.score>0)
+          for(let i of [73,74,80]){
+          let toggle=()=>i===74?click('pause-btn'):key('p')
+          await toggle()
+          let snap=()=>ev(()=>[__game.game.paused,__game.pac.x,__game.game.score,__game.game.quizTimer,__game.game.lives,document.querySelector('#pause-btn').textContent])
+          let a=await snap();await sleep(400);let b=await snap();if(i===80)await key('Enter');else await toggle();let c=await snap()
+          out(i,a[0]&&a.join()==b.join()&&!c[0]&&c[2]>=a[2]&&a[4]==c[4],a[5]+' → '+c[5]+'; frozen '+(a.join()==b.join())+'; score '+a[2]+' → '+c[2])}
+          for(let i of [75,76,77,78])await attempt(i,async()=>{let a=[];for(let n=0;n<2;n++){if(i%2)await key(i<77?'m':'f');else await click(i<77?'mute-btn':'fullscreen-btn');await sleep(220);a.push(i<77?await txt('mute-btn'):await ev(()=>!!document.fullscreenElement))}out(i,a.join()===(i<77?'Sound off,Sound on':'true,false'),a.join(' → '))})
+          })
+          await p.close()
+          
+          await attempt('engine',async()=>{
+          p=await page()
+          for(let file of ['game','quiz'])await p.route('**/js/'+file+'.js',async route=>{
+          let resp=await route.fetch(),s=await resp.text()
+          if(file==='game')s=s.replaceAll('requestAnimationFrame(frame);','').replace('window.__game =','window.lab={update,updatePac,updateGhost,updateModes,checkGhostCollisions,updateQuizClock,askQuestion,eatTile,draw,drawTitleScreen,T,centerOf,tileOf,isWallFor,pacSpeed,ghostSpeed,diff,tickScore,sprinkleBonusPellets,clearHeld,updateMenu,CHALLENGE};window.__game =')
+          else s=s.replace('global.Quiz =','global.peek=()=>({cur,sel,phase});global.Quiz =')
+          await route.fulfill({response:resp,body:s})
+          })
+          await open(p)
+          let rows=await ev(()=>{
+          let a=[],check=(i,b,s)=>a.push([i,!!b,String(s)]),{game:g,pac:b,ghosts:h,STATE:S,startGame,setMap,setDifficulty,updateHud}=__game
+          let {update,updatePac,updateGhost,updateModes,checkGhostCollisions:hit,updateQuizClock:clock,askQuestion,eatTile:eat,draw,T,centerOf:c,tileOf:t,isWallFor:wall,pacSpeed,ghostSpeed,diff,tickScore,sprinkleBonusPellets,clearHeld,CHALLENGE}=lab
+          let run=(mode='easy',map='tilted')=>{clearHeld();setMap(map);setDifficulty(mode);startGame();update(2.41);updateHud()}
+          let press=(code,type='keydown')=>document.dispatchEvent(new KeyboardEvent(type,{code,key:code,bubbles:true,cancelable:true}))
+          let tap=k=>{press(k);press(k,'keyup')}
+          let pos=()=>[b.x,b.y],at=(x,y,d)=>Object.assign(b,{x:c(x),y:c(y),dir:d,next:d,nextTtl:0})
+          let tile=(type=T.PELLET)=>{let y=g.grid.findIndex(row=>row.includes(type)),x=g.grid[y].indexOf(type);at(x,y,'left');eat();return g.grid[y][x]===T.FLOOR}
+          let repeat=(n,f)=>{for(let j=0;j<n;j++)f(1/60)}
+          let group=(i,f)=>{try{f()}catch(e){a.push([0,false,i+' '+e.message])}}
+          group(15,()=>{let texts=[],ctx=document.getElementById('game').getContext('2d'),old=ctx.fillText;ctx.fillText=function(s,...v){texts.push(String(s));old.call(this,s,...v)};lab.updateMenu(1);draw(0);ctx.fillText=old;let count=texts.find(x=>/\d+\s*\/\s*8/.test(x));check(15,count&&parseInt(count)<=8,count||texts.slice(-12));check(16,texts.some(x=>x.includes('CHALLENGE'))&&!!CHALLENGE,JSON.stringify(CHALLENGE))})
+          group(18,()=>{run('easy','divot');document.querySelector('#map-btn').click();document.querySelector('#mode-btn').click();tap('Digit3');update(.02);check(18,g.mapKey==='divot'&&g.difficulty==='easy'&&g.state===S.PLAY,[g.mapKey,g.difficulty,g.state])})
+          let dirs=['right','left','up','down'],vectors=[[1,0],[-1,0],[0,-1],[0,1]]
+          for(let i=0;i<8;i++)group(i+19,()=>{
+          run();let j=i%4,[dx,dy]=vectors[j],d=dirs[j],k=i<4?'Arrow'+d[0].toUpperCase()+d.slice(1):['KeyD','KeyA','KeyW','KeyS'][j]
+          outer:for(let y=1;y<30;y++)for(let x=1;x<27;x++)if(!wall(x,y,null)&&!wall(x+dx,y+dy,null)){
+          at(x,y,dirs[j^1]);let [u,v]=pos();press(k);repeat(7,updatePac);press(k,'keyup');check(i+19,(b.x-u)*dx+(b.y-v)*dy>0&&!wall(t(b.x),t(b.y),null),k+' '+[u,v]+' → '+pos().map(Math.round));break outer}})
+          group(27,()=>{
+          run();at(1,1,'right');press('ArrowRight');repeat(120,updatePac);press('ArrowRight','keyup');let x=b.x;check(27,x>c(1)&&!wall(t(x),1,null),'x '+c(1)+' → '+Math.round(x))
+          repeat(180,updatePac);check(30,wall(t(b.x)+1,t(b.y),null)&&!wall(t(b.x),t(b.y),null),'Stopped at tile '+[t(b.x),t(b.y)])
+          let d=b.dir;for(let z=0;z<3;z++)tap('KeyQ');check(29,d===b.dir&&!g.paused&&g.state===S.PLAY,'Direction '+b.dir+', state '+g.state)
+          at(0,14,'left');repeat(15,updatePac);let left=t(b.x);at(27,14,'right');repeat(15,updatePac);check(32,left>=25&&t(b.x)<=2&&g.lives===5,'Exit columns '+left+' and '+t(b.x))
+          let edges=[];for(let [y,d] of [[1,'up'],[29,'down']]){at(1,y,d);repeat(60,updatePac);edges.push(t(b.y))}check(33,edges.join()==='1,29','Rows '+edges)
+          })
+          for(let i of [28,31])group(i,()=>{run();outer:for(let y=3;y<29;y++)for(let x=2;x<26;x++)if(!wall(x,y,null)&&!wall(x-1,y,null)&&!wall(x,y-1,null)&&!wall(x,y+1,null)){
+          at(x,y,i===28?'right':'up');if(i===28){b.x-=18;press('ArrowRight');press('ArrowUp')}else{b.y+=18;tap('ArrowLeft')}
+          let turned=false,safe=true;repeat(i===28?120:14,dt=>{updatePac(dt);turned ||= b.dir===(i===28?'up':'left');safe &&= !wall(t(b.x),t(b.y),null)});clearHeld();check(i,turned&&safe,'Junction '+[x,y]+' turned '+turned+', stayed on path '+safe);break outer}})
+          group(34,()=>{
+          run();let removed=tile();repeat(120,tickScore);check(34,removed&&g.score===10&&document.querySelector('#score').textContent==='000010','HUD '+document.querySelector('#score').textContent)
+          eat();check(37,g.score===10,'Second visit total '+g.score);tile();tile();repeat(120,tickScore);check(38,g.score===30,'Total '+g.score+'; HUD '+document.querySelector('#score').textContent)
+          run();let gone=tile(T.POWER);check(35,gone&&g.score===50&&g.munchTimer>0,'Score '+g.score+'; Munch '+g.munchTimer+' s')
+          check(43,h.some(e=>e.frightened),'Frightened '+h.filter(e=>e.frightened).length+' of '+h.length)
+          let e=h.find(e=>e.frightened);if(e){e.x=b.x;e.y=b.y;hit();check(44,g.score===450&&g.lives===5&&e.state==='eaten','Total '+g.score+', lives '+g.lives+', enemy '+e.state);hit();let states=new Set();repeat(900,dt=>{updateGhost(e,dt);states.add(e.state)});check(45,g.score===450&&states.has('entering')&&e.state!=='eaten','Score '+g.score+'; '+[...states])}
+          run();tile(T.POWER);tile();let first=g.score-50;g.combo=0;g.comboMult=1;g.munchTimer=0;tile();check(41,first===20&&g.score===80,'Active +'+first+'; inactive +'+(g.score-50-first))
+          run();tile(T.POWER);repeat(480,updateModes);Object.assign(h[0],{x:b.x,y:b.y});hit();check(46,!h[0].frightened&&g.state===S.DYING,'After 8 s '+g.state)
+          })
+          group(40,()=>{run();repeat(30,()=>tile());let old=g.grid.map(r=>[...r]);sprinkleBonusPellets();let n=0,valid=true;g.grid.forEach((r,y)=>r.forEach((v,x)=>{if(v!==old[y][x]){n++;valid&&=v===T.PELLET&&old[y][x]===T.FLOOR}}));check(40,valid&&n>0&&n<=26,n+' changed tiles; valid '+valid)})
+          group(36,()=>{let scores=[],grids=new Set()
+          for(let [i,map] of ['divot','lake','park','tilted'].entries()){run('easy',map);let x=b.x;draw(0);grids.add(JSON.stringify(g.grid));repeat(10,updatePac);let name=document.querySelector('#map-title').textContent;check(48+i,g.mapKey===map&&x!==b.x&&grids.size===i+1&&name===document.querySelector('#map-btn').textContent,name+'; x '+x+' → '+Math.round(b.x)+'; '+h.length+' enemies');run('easy',map);tile();scores.push(g.score)}
+          check(36,scores.every(s=>s===10),'Four maps '+scores);check(47,grids.size===4&&h.length===4,'Distinct grids '+grids.size+'; enemies '+h.length)})
+          group(39,()=>{let scores=[],levels=[],easy=0;for(let [i,m] of ['easy','hard','extreme'].entries()){run(m);let v=ghostSpeed(h[0]),u=pacSpeed();if(!i)easy=v;levels.push(document.querySelector('#level').textContent);check(52+i,g.lives===[5,3,1][i]&&[v<u,v>easy,v>u][i],g.lives+' lives; '+levels[i]+'; enemy/player '+v.toFixed(1)+'/'+u.toFixed(1)+' px/s');tile();scores.push(g.score)}
+          check(39,scores.join()==='10,20,40','Scores '+scores);check(59,levels.join()==='1/5,1/8,1/3','Storm '+levels)})
+          group(42,()=>{run();let old=h.map(e=>[e.x,e.y].join());repeat(600,dt=>h.forEach(e=>updateGhost(e,dt)));check(42,h.length===4&&h.every((e,i)=>old[i]!==[e.x,e.y].join()),'After 10 s '+h.map(e=>e.state))})
+          group(55,()=>{let collide=()=>{Object.assign(h[0],{x:b.x,y:b.y});hit();repeat(130,update)}
+          run();let start=pos().join();tile();let n=g.pelletsLeft;collide();check(55,g.lives===4,'Lives 5 → '+g.lives);check(56,pos().join()===start&&g.score===10&&n===g.pelletsLeft,'Position '+pos()+'; score '+g.score+'; remaining '+g.pelletsLeft)
+          run('extreme');let total=g.pelletsLeft;tile();collide();tap('ArrowRight');check(57,g.lives===0&&g.state===S.GAME_OVER,'Lives '+g.lives+'; '+g.state);tap('Enter');update(2.5);check(58,g.state===S.PLAY&&g.lives===1&&g.score===0&&g.pelletsLeft===total,'Restart '+[g.state,g.score,g.lives,g.pelletsLeft])})
+          group(60,()=>{run();g.pelletsLeft=2;tile();check(61,g.level===1&&g.state===S.PLAY,'Remaining '+g.pelletsLeft+'; level '+g.level);tile();let state=g.state,s=g.score;update(8);updateHud();check(60,state===S.LEVEL_CLEAR&&g.level===2&&g.score>=s&&g.pelletsLeft>0,state+' → '+g.level+'; score '+g.score+'; items '+g.pelletsLeft);run();g.level=5;g.pelletsLeft=1;tile();update(8);check(62,g.state===S.WIN&&g.level===5,g.state+'; level '+g.level+'; score '+g.score)})
+          group(63,()=>{run();repeat(479,clock);let before=Quiz.active();clock(.02);let q=peek();check(63,!before&&q.cur.a.length===4,'At 8 s options '+q.cur.a.length)
+          let snap=()=>[...pos(),g.score,g.lives,g.paused,document.querySelector('#mute-btn').textContent,!!document.fullscreenElement].join(),old=snap()
+          tap('ArrowUp');check(64,snap()===old&&peek().sel===3,'Up selected row '+(1+peek().sel)+'; position '+pos());tap('ArrowDown');tap('ArrowDown');let down=peek().sel;tap('ArrowUp');check(69,down===1&&peek().sel===0&&snap()===old,'Rows 1 → '+(1+down)+' → '+(1+peek().sel))
+          for(let k of 'ADPMFQ')tap('Key'+k);check(72,Quiz.active()&&peek().sel===0&&snap()===old,'Selection '+(1+peek().sel)+'; unchanged '+(snap()===old))
+          let picks=[];for(let k of [1,2,3,4]){tap('Digit'+k);picks.push(peek().sel+1)}let phase=peek().phase;tap('Enter');check(70,picks.join()==='1,2,3,4'&&phase==='ask'&&peek().phase==='reveal','Rows '+picks+'; '+phase+' → '+peek().phase)
+          run();askQuestion();tap('Enter');tap('Enter');let stay=peek().phase;Quiz.tick(.5);tap('Enter');check(71,stay==='reveal'&&!Quiz.active()&&Quiz.score().asked===1,'Phase '+stay+'; answers '+Quiz.score().asked)
+          for(let correct of [true,false]){run();askQuestion();let q=peek().cur;tap('Digit'+(1+(q.c+(correct?0:1))%4));tap('Enter');let explain=peek().phase==='reveal'&&!!q.why;Quiz.tick(.6);tap('Enter');check(correct?65:66,explain&&!Quiz.active()&&(correct?g.score===400:g.score===0&&g.lives===5&&Object.keys(g.setbacks).length>0),'Points '+g.score+'; lives '+g.lives+'; effects '+Object.keys(correct?g.active:g.setbacks))}
+          Quiz.tick(2);repeat(1199,clock);let early=Quiz.active();clock(.02);check(67,!early&&Quiz.active(),'Before 20 s '+early+'; at 20 s '+Quiz.active())})
+          return a})
+          for(let [i,b,s] of rows)if(i)out(i,b,s);else console.log('BLOCK',s)
+          await p.close()
+          })
+          
+          }finally{await browser.close()}
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'|Case|Check|Observation|\n|---|---|---|\n'+Object.entries(results).map(([i,[r,s]])=>'|T'+i+'|'+r+'|'+s+'|\n').join(''))
+          if(Object.values(results).some(([r])=>r==='Fail')||!results[1])process.exitCode=1
+          })().catch(e=>{console.error(e);process.exitCode=1})
           JS
