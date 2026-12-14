@@ -6,20 +6,20 @@ on:
 permissions: {}
 jobs:
   guest:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - name: Install Playwright
         run: |
           npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps chromium
+          google-chrome --version
       - name: Check live guest gameplay
         run: |
           node <<'JS'
           const { chromium } = require('playwright');
           const assert = require('node:assert/strict');
           (async () => {
-            const browser = await chromium.launch();
+            const browser = await chromium.launch({channel: 'chrome'});
             try {
               const page = await browser.newPage();
               const errors = [];
